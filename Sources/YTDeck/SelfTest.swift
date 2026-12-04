@@ -141,3 +141,28 @@ extension SelfTest {
         } catch { print("FAIL \(error)"); return 1 }
     }
 }
+
+extension SelfTest {
+    /// `YTDeck --filters <query>`: runs the query with several filter combinations.
+    static func filters(_ q: String) async -> Int32 {
+        var combos: [(String, SearchFilters)] = [("none", SearchFilters())]
+        var f = SearchFilters(); f.uploadDate = .week; combos.append(("this week", f))
+        f = SearchFilters(); f.duration = .long; combos.append(("over 20 min", f))
+        f = SearchFilters(); f.duration = .short; combos.append(("under 4 min", f))
+        f = SearchFilters(); f.kind = .channel; combos.append(("channels", f))
+        f = SearchFilters(); f.features = [.live]; combos.append(("live", f))
+        f = SearchFilters(); f.features = [.k4]; f.sort = .popularity; combos.append(("4K by popularity", f))
+        f = SearchFilters(); f.uploadDate = .month; f.sort = .newest; combos.append(("this month, newest", f))
+        for (name, f) in combos {
+            do {
+                let p = try await InnerTube.search(q, params: f.params)
+                var pass = p.videos.filter(f.matches)
+                if f.sort == .newest { pass.sort { ($0.published ?? .distantPast) > ($1.published ?? .distantPast) } }
+                print("\(name) [\(f.params ?? "-")]: \(p.videos.count) videos → \(pass.count) pass, \(p.channels.count) channels")
+                for v in pass.prefix(3) { print("   \(Format.duration(v.duration) ?? "-") · \(Format.ago(v.published) ?? "-") · \(v.isLive ? "LIVE · " : "")\(Format.views(v.views) ?? "-") · \(v.title.prefix(45))") }
+                for c in p.channels.prefix(3) { print("   channel: \(c.name) (\(c.subscribers ?? "?"))") }
+            } catch { print("\(name): FAIL \(error)") }
+        }
+        return 0
+    }
+}

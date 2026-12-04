@@ -28,6 +28,7 @@ Repeated channels and topics are penalised for variety. `YTDeck --recs` prints t
 
 ## Search and channel pages
 Type in the toolbar field to filter what's on screen; press Return to search YouTube (results page as you scroll).
+Filters above the results work like YouTube's: upload date, type (videos, channels, movies), duration, features (live, 4K, HD, HDR, subtitles, …) and sort. They are sent to YouTube and re-checked locally, because signed-out YouTube pads results with videos that don't match. `YTDeck --filters <query>` tests them.
 Click a channel in the sidebar, or any channel name on a tile, to open its page (Videos, Shorts, Live).
 Both use YouTube's web client API (`InnerTube.swift`). Headless checks: `YTDeck --search <query>`, `YTDeck --channel <UC id>`.
 

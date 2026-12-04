@@ -13,6 +13,10 @@ enum Entry {
             Task { exit(args.first == "--search" ? await SelfTest.search(arg) : await SelfTest.channel(arg)) }
             dispatchMain()
         }
+        if args.first == "--filters", args.count > 1 {
+            Task { exit(await SelfTest.filters(args.dropFirst().joined(separator: " "))) }
+            dispatchMain()
+        }
         if args.first == "--recs" {
             Task { exit(await SelfTest.recommendations()) }
             dispatchMain()

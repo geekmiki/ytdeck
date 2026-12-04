@@ -44,7 +44,22 @@ final class AppState: ObservableObject {
     @Published var searchResults: [Video] = []
     @Published var searchChannels: [ChannelInfo] = []
     @Published var isSearching = false
+    @Published var searchFilters = SearchFilters()
     private var searchToken: String?
+
+    /// Results after the local re-check of the filters, in the chosen order.
+    var filteredSearchResults: [Video] {
+        let f = searchFilters
+        var v = searchResults.filter(f.matches)
+        if f.sort == .newest { v.sort { ($0.published ?? .distantPast) > ($1.published ?? .distantPast) } }
+        return v
+    }
+
+    func setSearchFilters(_ f: SearchFilters) {
+        guard f != searchFilters else { return }
+        searchFilters = f
+        if !searchQuery.isEmpty { search(searchQuery) }
+    }
     private var searchTask: Task<Void, Never>?
 
     @Published var recommendations: [Recommendation] = []
@@ -267,37 +282,45 @@ final class AppState: ObservableObject {
         searchQuery = q
         searchResults = []; searchChannels = []; searchToken = nil
         selection = .search
-        isSearching = true
-        Log.info("search: \(q)")
-        searchTask = Task {
-            defer { isSearching = false }
-            do {
-                let page = try await InnerTube.search(q)
-                guard !Task.isCancelled, searchQuery == q else { return }
-                searchResults = page.videos
-                searchChannels = page.channels
-                searchToken = page.continuation
-                for c in page.channels { channelInfo[c.id] = c }
-                Log.info("search results: \(page.videos.count) videos, \(page.channels.count) channels")
-            } catch {
-                errorMessage = "Search failed: \(error.localizedDescription)"
-            }
-        }
+        let filters = searchFilters
+        Log.info("search: \(q) params=\(filters.params ?? "-")")
+        searchTask = Task { await fetchSearchPages(query: q, filters: filters, first: true) }
     }
 
     var canLoadMoreSearch: Bool { searchToken != nil }
 
     func loadMoreSearch() {
-        guard let token = searchToken, !isSearching else { return }
+        guard searchToken != nil, !isSearching else { return }
+        let q = searchQuery, f = searchFilters
+        searchTask = Task { await fetchSearchPages(query: q, filters: f, first: false) }
+    }
+
+    /// Fetches a page, then keeps going (up to 4 pages) while the local filter check
+    /// leaves too few new results to fill the window.
+    private func fetchSearchPages(query q: String, filters: SearchFilters, first: Bool) async {
         isSearching = true
-        let q = searchQuery
-        searchTask = Task {
-            defer { isSearching = false }
-            guard let page = try? await InnerTube.search(q, continuation: token), searchQuery == q else { return }
-            let have = Set(searchResults.map(\.id))
-            searchResults += page.videos.filter { !have.contains($0.id) }
-            searchToken = page.videos.isEmpty ? nil : page.continuation
-        }
+        defer { isSearching = false }
+        let startCount = filteredSearchResults.count
+        var pages = 0
+        repeat {
+            do {
+                let token = first && pages == 0 ? nil : searchToken
+                let page = try await InnerTube.search(q, params: filters.params, continuation: token)
+                guard !Task.isCancelled, searchQuery == q, searchFilters == filters else { return }
+                let have = Set(searchResults.map(\.id))
+                searchResults += page.videos.filter { !have.contains($0.id) }
+                let haveC = Set(searchChannels.map(\.id))
+                searchChannels += page.channels.filter { !haveC.contains($0.id) }
+                for c in page.channels { channelInfo[c.id] = c }
+                searchToken = (page.videos.isEmpty && page.channels.isEmpty) ? nil : page.continuation
+                pages += 1
+                Log.info("search page: \(page.videos.count) videos, \(page.channels.count) channels; \(filteredSearchResults.count) pass filters")
+            } catch {
+                if first && pages == 0 { errorMessage = "Search failed: \(error.localizedDescription)" }
+                return
+            }
+        } while searchToken != nil && pages < 4 && filters.kind != .channel
+            && filteredSearchResults.count - startCount < (first ? 16 : 8)
     }
 
     // MARK: Feed

@@ -58,8 +58,10 @@ enum InnerTube {
 
     // MARK: Endpoints
 
-    static func search(_ query: String, continuation: String? = nil) async throws -> VideoPage {
-        let root = try await post("search", continuation.map { ["continuation": $0] } ?? ["query": query])
+    static func search(_ query: String, params: String? = nil, continuation: String? = nil) async throws -> VideoPage {
+        var request: [String: Any] = ["query": query]
+        if let params { request["params"] = params }
+        let root = try await post("search", continuation.map { ["continuation": $0] } ?? request)
         let body: Any = continuation == nil ? (root["contents"] ?? [:]) : (root["onResponseReceivedCommands"] ?? [:])
         var videos = collect("videoRenderer", in: body).compactMap(parseVideoRenderer)
         videos += collect("lockupViewModel", in: body).compactMap { parseLockup($0) }
@@ -160,8 +162,10 @@ enum InnerTube {
         let owner = (v["ownerText"] ?? v["longBylineText"]) as? [String: Any]
         let ownerID = ((((owner?["runs"] as? [[String: Any]])?.first?["navigationEndpoint"] as? [String: Any])?["browseEndpoint"]
             as? [String: Any])?["browseId"] as? String) ?? firstChannelID(in: owner ?? [:])
-        let live = collect("thumbnailOverlayTimeStatusRenderer", in: v["thumbnailOverlays"] ?? [])
-            .contains { ($0["style"] as? String) == "LIVE" }
+        let badgeLabels = collect("metadataBadgeRenderer", in: v["badges"] ?? []).compactMap { $0["label"] as? String }
+        let live = badgeLabels.contains { $0.uppercased() == "LIVE" }
+            || (text(v["viewCountText"])?.contains("watching") ?? false)
+            || collect("thumbnailOverlayTimeStatusRenderer", in: v["thumbnailOverlays"] ?? []).contains { ($0["style"] as? String) == "LIVE" }
         return Video(
             id: id, title: text(v["title"]) ?? "", channelID: ownerID, channelName: text(owner) ?? "",
             published: text(v["publishedTimeText"]).flatMap(parseAgo),
