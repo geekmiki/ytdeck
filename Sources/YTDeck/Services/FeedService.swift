@@ -20,7 +20,7 @@ enum FeedService {
         return RSSParser.parse(data, fallbackChannel: channel)
     }
 
-    struct Enrichment { var duration: Int?; var views: Int?; var isLive: Bool }
+    struct Enrichment { var duration: Int?; var views: Int?; var isLive: Bool; var upcoming: Date? }
 
     /// Durations and view counts for a channel's latest uploads, via yt-dlp's flat playlist mode.
     static func fetchYtdlpDetails(channel: Channel, count: Int = 20) async throws -> [String: Enrichment] {
@@ -34,11 +34,13 @@ enum FeedService {
         var out: [String: Enrichment] = [:]
         for e in entries {
             guard let id = e["id"] as? String else { continue }
-            let live = (e["live_status"] as? String).map { $0 == "is_live" || $0 == "is_upcoming" } ?? false
+            let status = e["live_status"] as? String
+            let start = (e["release_timestamp"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
             out[id] = Enrichment(
                 duration: (e["duration"] as? NSNumber)?.intValue,
                 views: (e["view_count"] as? NSNumber)?.intValue,
-                isLive: live
+                isLive: status == "is_live",
+                upcoming: status == "is_upcoming" ? (start ?? .distantFuture) : nil
             )
         }
         return out

@@ -85,6 +85,12 @@ final class MPVController {
             "--terminal=no",
         ]
         if let ytdlp = Tools.ytdlp { args.append("--script-opts=ytdl_hook-ytdl_path=\(ytdlp)") }
+        // mpv's own log, for diagnosing playback problems. The previous run's log is kept as .prev.
+        let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs")
+        let mpvLog = logs.appendingPathComponent("YTDeck-mpv.log"), prev = logs.appendingPathComponent("YTDeck-mpv.prev.log")
+        try? FileManager.default.removeItem(at: prev)
+        try? FileManager.default.moveItem(at: mpvLog, to: prev)
+        args.append("--log-file=\(mpvLog.path)")
         args += Prefs.mpvExtraArgs
 
         let p = Process()
@@ -96,6 +102,7 @@ final class MPVController {
         p.standardError = FileHandle.nullDevice
         p.terminationHandler = { [weak self] ended in
             Task { @MainActor in
+                Log.info("mpv pid \(ended.processIdentifier) exited: \(ended.terminationReason == .uncaughtSignal ? "signal" : "status") \(ended.terminationStatus)")
                 guard let self, self.process === ended else { return }
                 self.process = nil
                 self.closeConnection()

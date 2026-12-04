@@ -25,6 +25,10 @@ struct Video: Codable, Hashable, Identifiable {
     var views: Int?
     var isShort: Bool = false
     var isLive: Bool = false
+    /// Set for scheduled live streams and premieres that haven't started; the start time when known.
+    var upcoming: Date? = nil
+
+    var isUpcoming: Bool { upcoming.map { $0 > Date().addingTimeInterval(-600) } ?? false }
 
     var watchURL: URL { URL(string: "https://www.youtube.com/watch?v=\(id)")! }
     var thumbnailURL: URL { URL(string: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg")! }

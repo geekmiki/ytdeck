@@ -163,7 +163,9 @@ struct VideoTile: View {
     }
 
     @ViewBuilder private var badges: some View {
-        if video.isLive {
+        if video.isUpcoming {
+            badge("UPCOMING", color: .indigo)
+        } else if video.isLive {
             badge("LIVE", color: .red)
         } else if video.isShort {
             badge("SHORT", color: .black.opacity(0.75))

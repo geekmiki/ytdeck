@@ -384,6 +384,7 @@ final class AppState: ObservableObject {
                 merged[i].duration = merged[i].duration ?? o.duration
                 merged[i].views = merged[i].views ?? o.views
                 merged[i].isLive = o.isLive
+                merged[i].upcoming = o.upcoming
             }
         }
         videos = merged.sorted { ($0.published ?? .distantPast) > ($1.published ?? .distantPast) }
@@ -415,6 +416,7 @@ final class AppState: ObservableObject {
                         videos[i].duration = e.duration ?? videos[i].duration
                         videos[i].views = e.views ?? videos[i].views
                         videos[i].isLive = e.isLive
+                        videos[i].upcoming = e.upcoming
                     }
                 }
                 pending += 1
@@ -461,7 +463,8 @@ final class AppState: ObservableObject {
 
     /// Plays `videos` in order in mpv (a playlist); the first starts as fast as a single video.
     func playAll(_ videos: [Video], shuffled: Bool = false) {
-        let list = shuffled ? videos.shuffled() : videos
+        let playable = videos.filter { !$0.isUpcoming }
+        let list = shuffled ? playable.shuffled() : playable
         guard let first = list.first else { return }
         play(first, queue: Array(list.dropFirst()))
     }
@@ -471,17 +474,40 @@ final class AppState: ObservableObject {
     }
 
     func play(_ video: Video, queue: [Video] = []) {
+        let known = videos.first { $0.id == video.id } ?? video
+        if known.isUpcoming {
+            errorMessage = Self.notStartedMessage(known, detail: nil)
+            return
+        }
         playingID = video.id
         Log.info("play \(video.id) \(video.title)")
         Task {
             defer { if playingID == video.id { playingID = nil } }
             // Wait up to a few seconds for yt-dlp; past that, let mpv resolve the page itself.
-            let stream: ResolvedStream? = await withTaskGroup(of: ResolvedStream?.self) { g in
-                g.addTask { try? await StreamResolver.shared.resolve(video.id) }
+            let result: Result<ResolvedStream, Error>? = await withTaskGroup(of: Result<ResolvedStream, Error>?.self) { g in
+                g.addTask { do { return .success(try await StreamResolver.shared.resolve(video.id)) } catch { return .failure(error) } }
                 g.addTask { try? await Task.sleep(for: .seconds(6)); return nil }
                 let first = await g.next() ?? nil
                 g.cancelAll()
                 return first
+            }
+            var stream: ResolvedStream?
+            switch result {
+            case .success(let s)?: stream = s
+            case .failure(let e)?:
+                let text = e.localizedDescription
+                Log.info("resolve \(video.id) failed: \(text)")
+                // A scheduled stream or premiere: nothing to play yet, so say so instead of handing mpv a dead link.
+                if Self.isNotStarted(text) {
+                    if let i = videos.firstIndex(where: { $0.id == video.id }) { videos[i].upcoming = videos[i].upcoming ?? .distantFuture }
+                    errorMessage = Self.notStartedMessage(known, detail: text)
+                    return
+                }
+                if text.contains("Private video") || text.contains("unavailable") || text.contains("members") {
+                    errorMessage = "“\(video.title)” can't be played: \(text.replacingOccurrences(of: "ERROR: ", with: ""))"
+                    return
+                }
+            case nil: break
             }
             // Live and just-ended streams come back as HLS playlists; mpv's own yt-dlp hook handles those better.
             let direct = stream.flatMap { $0.video.contains("m3u8") || $0.video.contains("/manifest/") ? nil : $0 }
@@ -494,6 +520,21 @@ final class AppState: ObservableObject {
                 errorMessage = error.localizedDescription
             }
         }
+    }
+
+    static func isNotStarted(_ text: String) -> Bool {
+        ["will begin in", "Premieres in", "Premiere will begin", "This live event will begin", "is_upcoming", "Waiting for scheduled"]
+            .contains { text.localizedCaseInsensitiveContains($0) }
+    }
+
+    static func notStartedMessage(_ v: Video, detail: String?) -> String {
+        var when = ""
+        if let d = detail?.range(of: #"(begin|Premieres) in [^.]+"#, options: .regularExpression).map({ String(detail![$0]) }) {
+            when = " It " + d.replacingOccurrences(of: "Premieres", with: "premieres").replacingOccurrences(of: "begin", with: "begins") + "."
+        } else if let u = v.upcoming, u != .distantFuture {
+            when = " It starts " + RelativeDateTimeFormatter().localizedString(for: u, relativeTo: Date()) + "."
+        }
+        return "“\(v.title)” is a scheduled live stream or premiere that hasn't started yet.\(when)"
     }
 
     func markWatched(_ video: Video, _ on: Bool) {
