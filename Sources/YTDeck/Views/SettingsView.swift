@@ -74,6 +74,7 @@ private struct FeedSettings: View {
     @AppStorage(PrefKey.enrichWithYtdlp) private var enrich = true
     @AppStorage(PrefKey.refreshOnLaunch) private var refreshOnLaunch = true
     @AppStorage(PrefKey.concurrency) private var concurrency = 8
+    @AppStorage(PrefKey.useFreeTubeHistory) private var useFreeTube = true
     @EnvironmentObject var state: AppState
     @ViewState private var confirmClear = false
 
@@ -87,7 +88,11 @@ private struct FeedSettings: View {
                 Stepper("Parallel yt-dlp jobs: \(concurrency)", value: $concurrency, in: 1...16)
             }
             Section("History") {
-                LabeledContent("Watched videos", value: "\(state.history.count)")
+                LabeledContent("Watched in YTDeck", value: "\(state.history.count)")
+                if state.hasFreeTubeHistory {
+                    Toggle("Use FreeTube's watch history for recommendations", isOn: $useFreeTube)
+                }
+                LabeledContent("Hidden from recommendations", value: "\(state.hiddenVideos.count) videos, \(state.hiddenChannels.count) channels")
                 Button("Clear History…", role: .destructive) { confirmClear = true }
             }
         }

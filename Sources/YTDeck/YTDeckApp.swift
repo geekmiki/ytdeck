@@ -34,6 +34,8 @@ struct YTDeckApp: App {
                 .frame(minWidth: 900, minHeight: 560)
                 .task {
                     if Prefs.refreshOnLaunch { state.refresh() }
+                    let stale = state.recommendationsUpdated.map { Date().timeIntervalSince($0) > 3 * 3600 } ?? true
+                    if stale { state.updateRecommendations() }
                 }
         }
         .commands {

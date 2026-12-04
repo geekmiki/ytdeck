@@ -55,7 +55,7 @@ struct ContentView: View {
         } else {
             switch selection ?? .feed {
             case .recommendations:
-                RecommendationsPlaceholder()
+                RecommendationsView(search: search)
             case let item:
                 VideoGridView(item: item, search: search)
             }
@@ -73,6 +73,10 @@ struct ContentView: View {
     }
 
     private var subtitle: String {
+        if selection == .recommendations {
+            if state.isRecommending { return "Updating recommendations…" }
+            return state.recommendationsUpdated.map { "\(state.recommendations.count) videos · updated \(Format.ago($0) ?? "")" } ?? ""
+        }
         if state.isRefreshing { return "Refreshing \(state.refreshProgress.done) of \(state.refreshProgress.total) channels…" }
         guard let d = state.lastRefresh else { return "" }
         var s = "Updated \(Format.ago(d) ?? "")"
@@ -107,15 +111,56 @@ struct EmptyLibraryView: View {
     }
 }
 
-struct RecommendationsPlaceholder: View {
+struct RecommendationsView: View {
     @EnvironmentObject var state: AppState
+    let search: String
+    @AppStorage(PrefKey.hideWatched) private var hideWatched = false
+    @AppStorage(PrefKey.tileSize) private var tileSize = 280.0
+
     var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "sparkles").font(.system(size: 48)).foregroundStyle(.secondary)
-            Text("Recommendations are coming next").font(.title3.bold())
-            Text("They'll be built from your watch history (\(state.history.count) videos so far).")
-                .foregroundStyle(.secondary)
+        let items = state.recommendations.filter { r in
+            (!hideWatched || !state.watched.contains(r.video.id)) &&
+                (search.isEmpty || r.video.title.localizedCaseInsensitiveContains(search)
+                    || r.video.channelName.localizedCaseInsensitiveContains(search))
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Group {
+            if items.isEmpty {
+                VStack(spacing: 12) {
+                    if state.isRecommending {
+                        ProgressView()
+                        Text("Finding videos you might like…").foregroundStyle(.secondary)
+                    } else {
+                        Image(systemName: "sparkles").font(.system(size: 48)).foregroundStyle(.secondary)
+                        Text("No recommendations yet").font(.title3.bold())
+                        Text("Watch a few videos and they'll show up here.").foregroundStyle(.secondary)
+                        Button("Find Recommendations") { state.updateRecommendations(force: true) }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: tileSize, maximum: tileSize * 1.6), spacing: 18)],
+                              alignment: .leading, spacing: 22) {
+                        ForEach(items) { r in
+                            VideoTile(video: r.video, reason: r.reason)
+                        }
+                    }
+                    .padding(20)
+                }
+            }
+        }
+        .toolbar {
+            ToolbarItem {
+                Button { state.updateRecommendations(force: true) } label: {
+                    Label("New Recommendations", systemImage: "sparkles")
+                }
+                .help("Fetch fresh recommendations based on what you watched")
+                .disabled(state.isRecommending)
+            }
+        }
+        .task {
+            let stale = state.recommendationsUpdated.map { Date().timeIntervalSince($0) > 3 * 3600 } ?? true
+            if stale && !state.isRecommending { state.updateRecommendations() }
+        }
     }
 }

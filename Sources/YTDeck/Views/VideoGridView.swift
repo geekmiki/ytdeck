@@ -62,6 +62,8 @@ struct VideoTile: View {
     @EnvironmentObject var state: AppState
     let video: Video
     var showChannel = true
+    /// Set for recommendations: the watched video that led here.
+    var reason: String? = nil
 
     @ViewState private var hovering = false
     @ViewState private var hoverTask: Task<Void, Never>?
@@ -116,6 +118,10 @@ struct VideoTile: View {
                     Text(video.channelName).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Text(meta).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
+                if let reason {
+                    Text("Because you watched “\(reason)”")
+                        .font(.system(size: 11)).foregroundStyle(.tertiary).italic().lineLimit(1)
+                }
             }
         }
         .contentShape(Rectangle())
@@ -143,6 +149,14 @@ struct VideoTile: View {
                 Button("Mark as Unwatched") { state.markWatched(video, false) }
             } else {
                 Button("Mark as Watched") { state.markWatched(video, true) }
+            }
+            if reason != nil {
+                Divider()
+                Button("Not Interested") { state.notInterested(video) }
+                Button("Don’t Recommend “\(video.channelName)”") { state.dontRecommendChannel(video) }
+                if !video.channelID.isEmpty, state.channel(video.channelID) == nil {
+                    Button("Subscribe to “\(video.channelName)”") { state.subscribe(to: video) }
+                }
             }
         }
         .help(video.title)

@@ -25,7 +25,14 @@ final class AppState: ObservableObject {
     @Published var playingID: String?
     @Published var errorMessage: String?
 
+    @Published var recommendations: [Recommendation] = []
+    @Published var isRecommending = false
+    @Published var recommendationsUpdated: Date?
+    @Published var hiddenVideos: Set<String> = []
+    @Published var hiddenChannels: Set<String> = []
+
     private var refreshTask: Task<Void, Never>?
+    private var recommendTask: Task<Void, Never>?
 
     init() {
         load()
@@ -57,6 +64,14 @@ final class AppState: ObservableObject {
     }
     private static var libraryURL: URL { dir.appendingPathComponent("library.json") }
     private static var historyURL: URL { dir.appendingPathComponent("history.json") }
+    private static var recsURL: URL { dir.appendingPathComponent("recommendations.json") }
+
+    private struct RecSnapshot: Codable {
+        var items: [Recommendation]
+        var updated: Date?
+        var hiddenVideos: Set<String>
+        var hiddenChannels: Set<String>
+    }
 
     private func load() {
         let dec = JSONDecoder()
@@ -67,11 +82,93 @@ final class AppState: ObservableObject {
             history = h
             watched = Set(h.map(\.videoID))
         }
+        if let d = try? Data(contentsOf: Self.recsURL), let r = try? dec.decode(RecSnapshot.self, from: d) {
+            recommendations = r.items; recommendationsUpdated = r.updated
+            hiddenVideos = r.hiddenVideos; hiddenChannels = r.hiddenChannels
+        }
     }
 
     private func saveLibrary() {
         let s = Snapshot(channels: channels, groups: groups, videos: videos, lastRefresh: lastRefresh)
         if let d = try? JSONEncoder().encode(s) { try? d.write(to: Self.libraryURL, options: .atomic) }
+    }
+
+    private func saveRecommendations() {
+        let r = RecSnapshot(items: recommendations, updated: recommendationsUpdated,
+                            hiddenVideos: hiddenVideos, hiddenChannels: hiddenChannels)
+        if let d = try? JSONEncoder().encode(r) { try? d.write(to: Self.recsURL, options: .atomic) }
+    }
+
+    // MARK: Recommendations
+
+    var hasFreeTubeHistory: Bool {
+        FileManager.default.fileExists(atPath: RecommendationService.freeTubeHistoryURL.path)
+    }
+
+    /// Rebuilds recommendations. Each seed's related list is cached for 12 hours unless `force`.
+    func updateRecommendations(force: Bool = false) {
+        recommendTask?.cancel()
+        recommendTask = Task { await doRecommend(force: force) }
+    }
+
+    private func doRecommend(force: Bool) async {
+        let seeds = Array(RecommendationService.seeds(history: history, includeFreeTube: Prefs.useFreeTubeHistory)
+            .prefix(RecommendationService.seedCount))
+        guard !seeds.isEmpty else { recommendations = []; return }
+        isRecommending = true
+        defer { isRecommending = false }
+
+        var cache = RecommendationService.loadCache()
+        let stale = seeds.filter { s in
+            guard !force, let c = cache[s.id] else { return true }
+            return Date().timeIntervalSince(c.0) > 12 * 3600
+        }
+        await withTaskGroup(of: (String, [Video]?).self) { g in
+            var it = stale.makeIterator()
+            for _ in 0..<8 { if let s = it.next() { g.addTask { (s.id, try? await RecommendationService.fetchRelated(s.id)) } } }
+            for await (id, vids) in g {
+                if let vids, !vids.isEmpty { cache[id] = (Date(), vids) }
+                if let s = it.next() { g.addTask { (s.id, try? await RecommendationService.fetchRelated(s.id)) } }
+            }
+        }
+        if Task.isCancelled { return }
+        let seedIDs = Set(seeds.map(\.id))
+        cache = cache.filter { seedIDs.contains($0.key) }
+        RecommendationService.saveCache(cache)
+
+        let allWatched = watched.union(RecommendationService.seeds(history: [], includeFreeTube: Prefs.useFreeTubeHistory).map(\.id))
+        recommendations = RecommendationService.rank(
+            seeds: seeds,
+            related: cache.mapValues { $0.1 },
+            exclude: allWatched.union(videos.map(\.id)),
+            subscribed: Set(channels.map(\.id)),
+            hidden: hiddenVideos,
+            hiddenChannels: hiddenChannels
+        )
+        recommendationsUpdated = Date()
+        Log.info("recommendations: \(recommendations.count) from \(seeds.count) seeds (\(stale.count) fetched)")
+        saveRecommendations()
+    }
+
+    func notInterested(_ video: Video) {
+        hiddenVideos.insert(video.id)
+        recommendations.removeAll { $0.video.id == video.id }
+        saveRecommendations()
+    }
+
+    func dontRecommendChannel(_ video: Video) {
+        guard !video.channelID.isEmpty else { return notInterested(video) }
+        hiddenChannels.insert(video.channelID)
+        recommendations.removeAll { $0.video.channelID == video.channelID }
+        saveRecommendations()
+    }
+
+    func subscribe(to video: Video) {
+        guard !video.channelID.isEmpty, channel(video.channelID) == nil else { return }
+        channels.append(Channel(id: video.channelID, name: video.channelName, thumbnail: nil))
+        channels.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        saveLibrary()
+        refresh()
     }
 
     private func saveHistory() {

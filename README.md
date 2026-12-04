@@ -20,6 +20,15 @@ build/YTDeck.app/Contents/MacOS/YTDeck --selftest   # headless pipeline check wi
 3. One mpv process idles in the background; a click sends the URLs over its IPC socket.
 Measured: about 0.6 s from click to playback with a prefetched video, versus about 5 s for `mpv <youtube-url>`.
 
+## Recommendations
+Built from your 30 most recent watched videos (YTDeck's history plus FreeTube's, if present).
+For each one the app fetches YouTube's "up next" list, then ranks candidates by how often and how high
+they appear, how well their titles match your history's keywords, and which channels you watch.
+Repeated channels and topics are penalised for variety. `YTDeck --recs` prints the ranking headlessly.
+
+## Icon
+`swift scripts/make-icon.swift` redraws `Resources/AppIcon.icns` with Core Graphics.
+
 ## Notes
 - `@State` is a macro whose plugin ships only with full Xcode, so views use `@ViewState` (an alias of the wrapper).
 - Data lives in `~/Library/Application Support/YTDeck/` (library.json, history.json).

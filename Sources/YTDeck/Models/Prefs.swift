@@ -21,6 +21,7 @@ enum PrefKey {
     static let cookiesBrowser = "cookiesBrowser"
     static let concurrency = "concurrency"
     static let tileSize = "tileSize"
+    static let useFreeTubeHistory = "useFreeTubeHistory"
 }
 
 enum VideoCodec: String, CaseIterable, Identifiable {
@@ -60,6 +61,7 @@ enum Prefs {
             PrefKey.cookiesBrowser: "",
             PrefKey.concurrency: 8,
             PrefKey.tileSize: 280.0,
+            PrefKey.useFreeTubeHistory: true,
         ])
     }
 
@@ -77,6 +79,7 @@ enum Prefs {
     static var mpvExtraArgs: [String] { splitArgs(d.string(forKey: PrefKey.mpvExtraArgs) ?? "") }
     static var ytdlpExtraArgs: [String] { splitArgs(d.string(forKey: PrefKey.ytdlpExtraArgs) ?? "") }
     static var cookiesBrowser: String { d.string(forKey: PrefKey.cookiesBrowser) ?? "" }
+    static var useFreeTubeHistory: Bool { d.bool(forKey: PrefKey.useFreeTubeHistory) }
     static var concurrency: Int { max(1, d.integer(forKey: PrefKey.concurrency)) }
 
     /// The yt-dlp format selector built from the quality settings (unless overridden).

@@ -75,3 +75,30 @@ enum SelfTest {
         return 0
     }
 }
+
+extension SelfTest {
+    /// `YTDeck --recs`: builds recommendations from real history without UI and prints the top ones.
+    static func recommendations() async -> Int32 {
+        Prefs.registerDefaults()
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("YTDeck")
+        let history = (try? JSONDecoder().decode([WatchEntry].self, from: Data(contentsOf: dir.appendingPathComponent("history.json")))) ?? []
+        let seeds = Array(RecommendationService.seeds(history: history, includeFreeTube: true).prefix(RecommendationService.seedCount))
+        print("seeds: \(seeds.count) (YTDeck \(history.count), FreeTube \(RecommendationService.freeTubeHistory().count))")
+        let start = Date()
+        var related: [String: [Video]] = [:]
+        await withTaskGroup(of: (String, [Video]).self) { g in
+            for s in seeds { g.addTask { (s.id, (try? await RecommendationService.fetchRelated(s.id)) ?? []) } }
+            for await (id, v) in g { related[id] = v }
+        }
+        print("related lists: \(related.values.filter { !$0.isEmpty }.count)/\(seeds.count), \(related.values.map(\.count).reduce(0, +)) items in \(String(format: "%.1f", Date().timeIntervalSince(start))) s")
+        let watchedAll = Set(RecommendationService.seeds(history: history, includeFreeTube: true).map(\.id))
+        let recs = RecommendationService.rank(seeds: seeds, related: related, exclude: watchedAll, subscribed: [], hidden: [], hiddenChannels: [])
+        print("recommendations: \(recs.count)")
+        for r in recs.prefix(25) {
+            print(String(format: "%6.2f", r.score), "|", r.video.channelName.prefix(18), "|", r.video.title.prefix(55), "|",
+                  Format.duration(r.video.duration) ?? "-", Format.views(r.video.views) ?? "-", Format.ago(r.video.published) ?? "-",
+                  "| ch:", r.video.channelID.isEmpty ? "?" : "ok", "| ←", r.reason.prefix(28))
+        }
+        return recs.isEmpty ? 1 : 0
+    }
+}
