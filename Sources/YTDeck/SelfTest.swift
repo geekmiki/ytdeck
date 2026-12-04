@@ -1,0 +1,77 @@
+import Foundation
+
+/// `YTDeck --selftest [subscriptions-file]` runs the import → feed → resolve → play pipeline
+/// without UI and prints timings. mpv runs with no video/audio output so nothing pops up.
+enum SelfTest {
+    static func run(args: [String]) async -> Int32 {
+        Prefs.registerDefaults()
+        func t() -> Double { Date().timeIntervalSince1970 }
+        func ms(_ a: Double) -> String { String(format: "%.0f ms", (t() - a) * 1000) }
+
+        print("yt-dlp: \(Tools.ytdlp ?? "MISSING")  mpv: \(Tools.mpv ?? "MISSING")")
+        let file = args.first.map { URL(fileURLWithPath: $0) } ?? SubscriptionImporter.freeTubeProfilesURL
+
+        var s = t()
+        guard let lib = try? SubscriptionImporter.load(from: file) else { print("FAIL import \(file.path)"); return 1 }
+        print("import: \(lib.channels.count) channels, \(lib.groups.count) groups [\(lib.groups.map { "\($0.name) (\($0.channelIDs.count))" }.joined(separator: ", "))] in \(ms(s))")
+
+        s = t()
+        var videos: [Video] = [], failed = 0
+        await withTaskGroup(of: [Video]?.self) { g in
+            for c in lib.channels { g.addTask { try? await FeedService.fetchRSS(channel: c) } }
+            for await r in g { if let r { videos += r } else { failed += 1 } }
+        }
+        videos.sort { ($0.published ?? .distantPast) > ($1.published ?? .distantPast) }
+        let shorts = videos.filter(\.isShort).count
+        print("rss: \(videos.count) videos (\(shorts) shorts), \(failed) channels failed, in \(ms(s))")
+        for v in videos.prefix(5) { print("   \(Format.ago(v.published) ?? "?") · \(v.channelName) · \(v.title)") }
+
+        if let c = lib.channels.first {
+            s = t()
+            let e = (try? await FeedService.fetchYtdlpDetails(channel: c)) ?? [:]
+            print("yt-dlp details for \(c.name): \(e.count) videos, e.g. duration \(Format.duration(e.values.first?.duration) ?? "-") in \(ms(s))")
+        }
+
+        // Skip the newest few: they are often live streams or premieres still processing.
+        guard let v = videos.filter({ !$0.isShort }).dropFirst(5).first else { return 1 }
+        print("format: \(Prefs.formatSelector)  sort: \(Prefs.formatSort ?? "-")")
+        s = t()
+        guard let r = try? await StreamResolver.shared.resolve(v.id) else { print("FAIL resolve"); return 1 }
+        print("resolve \(v.id): \(r.audio == nil ? "muxed" : "video+audio") in \(ms(s)); expires \(r.expires)")
+        s = t()
+        _ = try? await StreamResolver.shared.resolve(v.id)
+        print("resolve again (cached): \(ms(s))")
+
+        // Time from loadfile to first decoded frame, in a headless mpv.
+        guard let mpv = Tools.mpv else { return 1 }
+        let sock = "/tmp/ytdeck-selftest.sock"
+        unlink(sock)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: mpv)
+        p.arguments = ["--idle=yes", "--vo=null", "--ao=null", "--input-ipc-server=\(sock)", "--terminal=no",
+                       "--hwdec=auto-safe", "--cache=yes", "--cache-pause-initial=no"]
+        try? p.run()
+        defer { p.terminate() }
+        try? await Task.sleep(for: .milliseconds(500))
+        s = t()
+        let probe = """
+        import socket,json,sys,time
+        s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.settimeout(30); f=s.makefile("rw")
+        def c(*a): f.write(json.dumps({"command":list(a)})+"\\n"); f.flush()
+        c("set_property","options/audio-files",[sys.argv[3]] if sys.argv[3] else [])
+        t=time.time(); c("loadfile",sys.argv[2],"replace")
+        while True:
+            l=f.readline()
+            if not l: break
+            if '"playback-restart"' in l: print("mpv playing after %.0f ms"%((time.time()-t)*1000)); break
+            if 'end-file' in l and 'stop' not in l: print("FAIL", l.strip()); break
+        """
+        let py = Process()
+        py.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        py.arguments = ["python3", "-I", "-c", probe, sock, r.video, r.audio ?? ""]
+        try? py.run()
+        py.waitUntilExit()
+        print("total click-to-frame with prefetched URL: \(ms(s))")
+        return 0
+    }
+}
