@@ -25,20 +25,25 @@ final class MPVController {
         unlink(socketPath)
     }
 
-    /// Plays a video. `stream` is the pre-resolved stream; without it mpv's own yt-dlp hook resolves the page URL.
-    func play(_ video: Video, stream: ResolvedStream?) async throws {
+    /// Plays a video, replacing whatever is playing. `stream` is the pre-resolved stream; without it
+    /// mpv's own yt-dlp hook resolves the page URL. `queue` is appended after it (a playlist).
+    func play(_ video: Video, stream: ResolvedStream?, queue: [Video] = []) async throws {
         if !isRunning {
             try start(idleMode: Prefs.keepPlayerWarm ? "yes" : "once")
             try await waitForSocket()
         }
         var cmds: [[Any]] = []
-        cmds.append(["set_property", "options/audio-files", stream?.audio.map { [$0] } ?? []])
-        cmds.append(["set_property", "options/force-media-title", video.title])
         cmds.append(["set_property", "options/ytdl-format", Prefs.formatSelector])
-        cmds.append(["loadfile", stream?.video ?? video.watchURL.absoluteString, "replace"])
+        // Per-file options, so the separate audio track and title don't leak into later queue entries.
+        var opts = ["force-media-title=" + Self.quote(video.title)]
+        if let a = stream?.audio { opts.append("audio-files-append=" + Self.quote(a)) }
+        cmds.append(["loadfile", stream?.video ?? video.watchURL.absoluteString, "replace", -1, opts.joined(separator: ",")])
+        for v in queue {
+            cmds.append(["loadfile", v.watchURL.absoluteString, "append", -1, "force-media-title=" + Self.quote(v.title)])
+        }
         cmds.append(["set_property", "pause", false])
         try send(cmds)
-        Log.info("sent to mpv pid \(process?.processIdentifier ?? -1)")
+        Log.info("sent to mpv pid \(process?.processIdentifier ?? -1)\(queue.isEmpty ? "" : " with \(queue.count) queued")")
 
         if let pid = process?.processIdentifier {
             Task { @MainActor in
@@ -47,6 +52,16 @@ final class MPVController {
             }
         }
     }
+
+    /// Adds videos to the end of mpv's playlist without interrupting playback.
+    func append(_ videos: [Video]) throws {
+        guard isRunning, !videos.isEmpty else { return }
+        try send(videos.map { ["loadfile", $0.watchURL.absoluteString, "append", -1, "force-media-title=" + Self.quote($0.title)] })
+        Log.info("queued \(videos.count) more in mpv")
+    }
+
+    /// mpv's length-prefixed quoting for option values (handles commas, colons and quotes).
+    private static func quote(_ s: String) -> String { "%\(s.utf8.count)%\(s)" }
 
     // MARK: Process
 
@@ -64,6 +79,7 @@ final class MPVController {
             "--demuxer-readahead-secs=60",
             "--cache-pause-initial=no",
             "--autofit-larger=90%x90%",
+            "--prefetch-playlist=yes",
             "--ytdl-format=\(Prefs.formatSelector)",
             "--msg-level=all=error",
             "--terminal=no",

@@ -166,3 +166,26 @@ extension SelfTest {
         return 0
     }
 }
+
+extension SelfTest {
+    /// `YTDeck --playlists <query>`: playlist search results, then the first playlist's page.
+    static func playlists(_ q: String) async -> Int32 {
+        do {
+            var f = SearchFilters(); f.kind = .playlist
+            let p = try await InnerTube.search(q, params: f.params)
+            print("playlist search: \(p.playlists.count) playlists, \(p.videos.count) videos")
+            for pl in p.playlists.prefix(4) { print("   \(pl.id) | \(pl.title.prefix(45)) | \(pl.channelName) [\(pl.channelID.isEmpty ? "no id" : "id")] | \(pl.videoCount ?? "?") | thumb \(pl.thumbnail != nil)") }
+            let all = try await InnerTube.search(q)
+            print("unfiltered search includes \(all.playlists.count) playlists")
+            guard let first = p.playlists.first else { return 1 }
+            let (info, page) = try await InnerTube.playlist(first.id)
+            print("playlist page: \(String(describing: info))")
+            print("   \(page.videos.count) videos, next page: \(page.continuation != nil)")
+            for v in page.videos.prefix(3) { print("   \(v.id) | \(v.title.prefix(45)) | \(Format.duration(v.duration) ?? "-") | \(v.channelName)") }
+            let (_, big) = try await InnerTube.playlist("UUBJycsmduvYEL83R_U4JriQ")
+            print("MKBHD uploads playlist: \(big.videos.count) videos, next page: \(big.continuation != nil)")
+            if let t = big.continuation { let (_, p2) = try await InnerTube.playlist("UUBJycsmduvYEL83R_U4JriQ", continuation: t); print("   page 2: \(p2.videos.count)") }
+            return 0
+        } catch { print("FAIL \(error)"); return 1 }
+    }
+}

@@ -2,10 +2,12 @@ import SwiftUI
 
 struct SearchView: View {
     @EnvironmentObject var state: AppState
+    @AppStorage(PrefKey.tileSize) private var tileSize = 280.0
 
     var body: some View {
         let results = state.filteredSearchResults
         let channelsOnly = state.searchFilters.kind == .channel
+        let playlistsOnly = state.searchFilters.kind == .playlist
         VStack(spacing: 0) {
             SearchFilterBar()
             Divider()
@@ -25,12 +27,30 @@ struct SearchView: View {
                             .padding(.top, 16)
                         }
                     }
-                    if !channelsOnly && !results.isEmpty {
+                    if playlistsOnly {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: tileSize, maximum: tileSize * 1.6), spacing: 18)],
+                                  alignment: .leading, spacing: 22) {
+                            ForEach(Array(state.searchPlaylists.enumerated()), id: \.element.id) { i, p in
+                                PlaylistCard(info: p)
+                                    .onAppear { if i >= state.searchPlaylists.count - 4 { state.loadMoreSearch() } }
+                            }
+                        }
+                        .padding(20)
+                    } else if !channelsOnly && !state.searchPlaylists.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(alignment: .top, spacing: 16) {
+                                ForEach(state.searchPlaylists) { PlaylistCard(info: $0).frame(width: 240) }
+                            }
+                            .padding(.horizontal, 20)
+                            .padding(.top, 16)
+                        }
+                    }
+                    if !channelsOnly && !playlistsOnly && !results.isEmpty {
                         VideoGrid(videos: results) { state.loadMoreSearch() }
                     }
                     if state.isSearching {
                         ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24)
-                    } else if (channelsOnly ? state.searchChannels.isEmpty : results.isEmpty) {
+                    } else if (channelsOnly ? state.searchChannels.isEmpty : playlistsOnly ? state.searchPlaylists.isEmpty : results.isEmpty) {
                         empty.frame(maxWidth: .infinity).padding(.top, 80)
                     }
                 }

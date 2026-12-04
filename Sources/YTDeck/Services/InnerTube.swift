@@ -10,10 +10,22 @@ struct ChannelInfo: Codable, Hashable {
     var description: String?
 }
 
+struct PlaylistInfo: Codable, Hashable, Identifiable {
+    var id: String              // PL… / OL… / UU…
+    var title: String
+    var channelID: String = ""
+    var channelName: String = ""
+    var thumbnail: String?
+    var videoCount: String?     // "19 videos"
+    var description: String?
+    var url: URL { URL(string: "https://www.youtube.com/playlist?list=\(id)")! }
+}
+
 /// A page of results plus the token for the next page, if any.
 struct VideoPage {
     var videos: [Video]
     var channels: [ChannelInfo] = []
+    var playlists: [PlaylistInfo] = []
     var continuation: String?
 }
 
@@ -66,7 +78,8 @@ enum InnerTube {
         var videos = collect("videoRenderer", in: body).compactMap(parseVideoRenderer)
         videos += collect("lockupViewModel", in: body).compactMap { parseLockup($0) }
         let channels = collect("channelRenderer", in: body).compactMap(parseChannelRenderer)
-        return VideoPage(videos: dedupe(videos), channels: channels, continuation: nextToken(in: body))
+        let playlists = collect("lockupViewModel", in: body).compactMap(parsePlaylistLockup)
+        return VideoPage(videos: dedupe(videos), channels: channels, playlists: playlists, continuation: nextToken(in: body))
     }
 
     static func related(_ videoID: String) async throws -> [Video] {
@@ -96,7 +109,49 @@ enum InnerTube {
         return (info, VideoPage(videos: dedupe(videos), continuation: nextToken(in: body)))
     }
 
+    /// One page of a playlist. The first call (no continuation) also returns its header.
+    static func playlist(_ id: String, continuation: String? = nil) async throws -> (PlaylistInfo?, VideoPage) {
+        let root = try await post("browse", continuation.map { ["continuation": $0] } ?? ["browseId": "VL" + id])
+        let body: Any = continuation == nil ? (root["contents"] ?? [:]) : (root["onResponseReceivedActions"] ?? [:])
+        var videos = collect("lockupViewModel", in: body).compactMap { parseLockup($0) }
+        videos += collect("playlistVideoRenderer", in: body).compactMap(parseVideoRenderer)
+        var info: PlaylistInfo?
+        if continuation == nil, let md = (root["metadata"] as? [String: Any])?["playlistMetadataRenderer"] as? [String: Any] {
+            let header = root["header"] ?? [:]
+            var owner = "", ownerID = ""
+            if let raw = try? JSONSerialization.data(withJSONObject: header), let hs = String(data: raw, encoding: .utf8) {
+                if let r = hs.range(of: #"UC[\w-]{22}"#, options: .regularExpression) { ownerID = String(hs[r]) }
+            }
+            for part in collect("metadataParts", in: header) {
+                if let t = text(part["text"]), t.hasPrefix("by ") { owner = String(t.dropFirst(3)) }
+            }
+            if owner.isEmpty { owner = videos.first.map(\.channelName) ?? "" }
+            info = PlaylistInfo(id: id, title: md["title"] as? String ?? id, channelID: ownerID, channelName: owner,
+                                thumbnail: videos.first.map { $0.thumbnailURL.absoluteString },
+                                videoCount: nil, description: md["description"] as? String)
+            if let raw = try? JSONSerialization.data(withJSONObject: header), let hs = String(data: raw, encoding: .utf8),
+               let r = hs.range(of: #""content":"[\d,.]+[KM]? videos""#, options: .regularExpression) {
+                info?.videoCount = String(hs[r]).components(separatedBy: "\"").dropLast().last
+            }
+        }
+        return (info, VideoPage(videos: dedupe(videos), continuation: nextToken(in: body)))
+    }
+
     // MARK: Parsing
+
+    static func parsePlaylistLockup(_ it: [String: Any]) -> PlaylistInfo? {
+        guard it["contentType"] as? String == "LOCKUP_CONTENT_TYPE_PLAYLIST", let id = it["contentId"] as? String,
+              let md = (it["metadata"] as? [String: Any])?["lockupMetadataViewModel"] as? [String: Any] else { return nil }
+        let rows = (((md["metadata"] as? [String: Any])?["contentMetadataViewModel"] as? [String: Any])?["metadataRows"] as? [[String: Any]]) ?? []
+        let parts = rows.flatMap { r in ((r["metadataParts"] as? [[String: Any]]) ?? []).compactMap { text($0["text"]) } }
+        let thumb = collect("thumbnailViewModel", in: it["contentImage"] ?? [:]).first
+            .flatMap { ((($0["image"] as? [String: Any])?["sources"] as? [[String: Any]])?.last?["url"] as? String) }
+        let count = collect("thumbnailBadgeViewModel", in: it["contentImage"] ?? [:]).compactMap { $0["text"] as? String }
+            .first { $0.contains("video") || $0.contains("lesson") || $0.contains("episode") }
+        let owner = parts.first { $0 != "Playlist" && !$0.contains("View full playlist") && !$0.hasPrefix("Updated") } ?? ""
+        return PlaylistInfo(id: id, title: text(md["title"]) ?? id, channelID: firstChannelID(in: md), channelName: owner,
+                            thumbnail: thumb, videoCount: count)
+    }
 
     static func collect(_ key: String, in node: Any) -> [[String: Any]] {
         var out: [[String: Any]] = []
@@ -119,8 +174,25 @@ enum InnerTube {
     }
 
     private static func nextToken(in node: Any) -> String? {
-        collect("continuationItemRenderer", in: node).last
-            .flatMap { (($0["continuationEndpoint"] as? [String: Any])?["continuationCommand"] as? [String: Any])?["token"] as? String }
+        // The token sits at continuationEndpoint.continuationCommand, or deeper inside a
+        // commandExecutorCommand on playlist pages.
+        // Newer playlist pages use a view model with an "on item shown" trigger instead.
+        if let item = collect("continuationItemRenderer", in: node).last,
+           let t = collect("continuationCommand", in: item).first?["token"] as? String { return t }
+        return tokens(in: node).last
+    }
+
+    /// Every continuationCommand token in the tree, including nested ones that collect() skips.
+    private static func tokens(in node: Any) -> [String] {
+        var out: [String] = []
+        func walk(_ n: Any) {
+            if let d = n as? [String: Any] {
+                if let c = d["continuationCommand"] as? [String: Any], let t = c["token"] as? String { out.append(t) }
+                d.values.forEach(walk)
+            } else if let a = n as? [Any] { a.forEach(walk) }
+        }
+        walk(node)
+        return out
     }
 
     private static func text(_ o: Any?) -> String? {

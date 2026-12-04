@@ -30,13 +30,14 @@ struct SearchFilters: Codable, Equatable {
     }
 
     enum Kind: Int, Codable, CaseIterable, Identifiable {
-        case all = 0, video = 1, channel = 2, movie = 4
+        case all = 0, video = 1, channel = 2, playlist = 3, movie = 4
         var id: Int { rawValue }
         var label: String {
             switch self {
             case .all: return "All"
             case .video: return "Videos"
             case .channel: return "Channels"
+            case .playlist: return "Playlists"
             case .movie: return "Movies"
             }
         }

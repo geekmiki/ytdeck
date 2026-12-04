@@ -17,6 +17,10 @@ enum Entry {
             Task { exit(await SelfTest.filters(args.dropFirst().joined(separator: " "))) }
             dispatchMain()
         }
+        if args.first == "--playlists", args.count > 1 {
+            Task { exit(await SelfTest.playlists(args.dropFirst().joined(separator: " "))) }
+            dispatchMain()
+        }
         if args.first == "--recs" {
             Task { exit(await SelfTest.recommendations()) }
             dispatchMain()

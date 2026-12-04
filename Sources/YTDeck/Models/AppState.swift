@@ -7,6 +7,7 @@ enum SidebarItem: Hashable {
     case recommendations
     case history
     case search
+    case playlist(String)
     case group(String)
     case channel(String)
 }
@@ -38,11 +39,13 @@ final class AppState: ObservableObject {
     private var navigatingBack = false
     /// Names and headers of channels seen in search results or opened pages.
     @Published var channelInfo: [String: ChannelInfo] = [:]
+    @Published var playlistInfo: [String: PlaylistInfo] = [:]
 
     // YouTube search
     @Published var searchQuery = ""
     @Published var searchResults: [Video] = []
     @Published var searchChannels: [ChannelInfo] = []
+    @Published var searchPlaylists: [PlaylistInfo] = []
     @Published var isSearching = false
     @Published var searchFilters = SearchFilters()
     private var searchToken: String?
@@ -73,12 +76,23 @@ final class AppState: ObservableObject {
 
     init() {
         load()
-        // Test hook: `YTDeck --play <videoID | search:<q> | channel:<UC id> | back>` drives the running app.
+        // Test hook: `YTDeck --play <videoID | search:<q> | channel:<UC id> | playlist:<id> | playall:<id> | back>` drives the running app.
         DistributedNotificationCenter.default().addObserver(forName: .init("local.ytdeck.play"), object: nil, queue: .main) { [weak self] n in
             guard let id = n.object as? String else { return }
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if id.hasPrefix("search:") { return self.search(String(id.dropFirst(7))) }
+                if id.hasPrefix("playlist:") { return self.openPlaylist(PlaylistInfo(id: String(id.dropFirst(9)), title: "Playlist")) }
+                if id.hasPrefix("playall:") {
+                    let pid = String(id.dropFirst(8))
+                    Task {
+                        let m = PlaylistPageModel(playlistID: pid)
+                        await m.loadAll(limit: 40)
+                        if m.videos.isEmpty, let (_, p) = try? await InnerTube.playlist(pid) { m.videos = p.videos }
+                        self.playAll(m.videos.filter { !$0.isLive })
+                    }
+                    return
+                }
                 if id.hasPrefix("channel:") { return self.openChannel(id: String(id.dropFirst(8)), name: "") }
                 if id == "back" { return self.goBack() }
                 let v = self.videos.first { $0.id == id } ?? Video(id: id, title: id, channelID: "", channelName: "", published: nil)
@@ -257,6 +271,11 @@ final class AppState: ObservableObject {
         navigatingBack = false
     }
 
+    func openPlaylist(_ p: PlaylistInfo) {
+        if playlistInfo[p.id] == nil { playlistInfo[p.id] = p }
+        selection = .playlist(p.id)
+    }
+
     func openChannel(id: String, name: String) {
         guard !id.isEmpty else { return }
         if channelInfo[id] == nil, channel(id) == nil { channelInfo[id] = ChannelInfo(id: id, name: name) }
@@ -280,7 +299,7 @@ final class AppState: ObservableObject {
         guard !q.isEmpty else { return }
         searchTask?.cancel()
         searchQuery = q
-        searchResults = []; searchChannels = []; searchToken = nil
+        searchResults = []; searchChannels = []; searchPlaylists = []; searchToken = nil
         selection = .search
         let filters = searchFilters
         Log.info("search: \(q) params=\(filters.params ?? "-")")
@@ -311,15 +330,17 @@ final class AppState: ObservableObject {
                 searchResults += page.videos.filter { !have.contains($0.id) }
                 let haveC = Set(searchChannels.map(\.id))
                 searchChannels += page.channels.filter { !haveC.contains($0.id) }
+                let haveP = Set(searchPlaylists.map(\.id))
+                searchPlaylists += page.playlists.filter { !haveP.contains($0.id) }
                 for c in page.channels { channelInfo[c.id] = c }
-                searchToken = (page.videos.isEmpty && page.channels.isEmpty) ? nil : page.continuation
+                searchToken = (page.videos.isEmpty && page.channels.isEmpty && page.playlists.isEmpty) ? nil : page.continuation
                 pages += 1
                 Log.info("search page: \(page.videos.count) videos, \(page.channels.count) channels; \(filteredSearchResults.count) pass filters")
             } catch {
                 if first && pages == 0 { errorMessage = "Search failed: \(error.localizedDescription)" }
                 return
             }
-        } while searchToken != nil && pages < 4 && filters.kind != .channel
+        } while searchToken != nil && pages < 4 && filters.kind != .channel && filters.kind != .playlist
             && filteredSearchResults.count - startCount < (first ? 16 : 8)
     }
 
@@ -419,7 +440,7 @@ final class AppState: ObservableObject {
                 videos.first { $0.id == h.videoID } ??
                     Video(id: h.videoID, title: h.title, channelID: h.channelID, channelName: h.channelName, published: nil)
             }.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
-        case .recommendations, .search: return []
+        case .recommendations, .search, .playlist: return []
         }
         if hideShorts { list.removeAll { $0.isShort } }
         if hideWatched { list.removeAll { watched.contains($0.id) } }
@@ -438,7 +459,18 @@ final class AppState: ObservableObject {
         Task { await StreamResolver.shared.prefetch(video.id) }
     }
 
-    func play(_ video: Video) {
+    /// Plays `videos` in order in mpv (a playlist); the first starts as fast as a single video.
+    func playAll(_ videos: [Video], shuffled: Bool = false) {
+        let list = shuffled ? videos.shuffled() : videos
+        guard let first = list.first else { return }
+        play(first, queue: Array(list.dropFirst()))
+    }
+
+    func enqueue(_ videos: [Video]) {
+        do { try MPVController.shared.append(videos) } catch { Log.info("enqueue failed: \(error.localizedDescription)") }
+    }
+
+    func play(_ video: Video, queue: [Video] = []) {
         playingID = video.id
         Log.info("play \(video.id) \(video.title)")
         Task {
@@ -455,7 +487,7 @@ final class AppState: ObservableObject {
             let direct = stream.flatMap { $0.video.contains("m3u8") || $0.video.contains("/manifest/") ? nil : $0 }
             Log.info("resolved \(video.id): \(stream == nil ? "no (fallback to page URL)" : direct == nil ? "HLS, using page URL" : "direct")")
             do {
-                try await MPVController.shared.play(video, stream: direct)
+                try await MPVController.shared.play(video, stream: direct, queue: queue)
                 if Prefs.markWatchedOnPlay { markWatched(video, true) }
             } catch {
                 Log.info("play failed: \(error.localizedDescription)")

@@ -69,6 +69,8 @@ struct ContentView: View {
                 SearchView()
             case .channel(let id):
                 ChannelView(channelID: id, search: search).id(id)
+            case .playlist(let id):
+                PlaylistView(playlistID: id, search: search).id(id)
             case let item:
                 VideoGridView(item: item, search: search)
             }
@@ -85,11 +87,13 @@ struct ContentView: View {
         case .history: return "History"
         case .group(let id): return state.groups.first { $0.id == id }?.name ?? "Group"
         case .channel(let id): return state.channelName(id)
+        case .playlist(let id): return state.playlistInfo[id]?.title ?? "Playlist"
         }
     }
 
     private var subtitle: String {
         if case .channel = selection { return "" }
+        if case .playlist = selection { return "" }
         if selection == .search {
             return state.isSearching && state.searchResults.isEmpty ? "Searching YouTube…" : "\(state.searchResults.count) results"
         }
