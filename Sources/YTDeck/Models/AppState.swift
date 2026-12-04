@@ -29,6 +29,15 @@ final class AppState: ObservableObject {
 
     init() {
         load()
+        // Test hook: `YTDeck --play <videoID>` from a shell plays a video through the real UI path.
+        DistributedNotificationCenter.default().addObserver(forName: .init("local.ytdeck.play"), object: nil, queue: .main) { [weak self] n in
+            guard let id = n.object as? String else { return }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let v = self.videos.first { $0.id == id } ?? Video(id: id, title: id, channelID: "", channelName: "", published: nil)
+                self.play(v)
+            }
+        }
     }
 
     // MARK: Persistence
@@ -219,6 +228,7 @@ final class AppState: ObservableObject {
 
     func play(_ video: Video) {
         playingID = video.id
+        Log.info("play \(video.id) \(video.title)")
         Task {
             defer { if playingID == video.id { playingID = nil } }
             // Wait up to a few seconds for yt-dlp; past that, let mpv resolve the page itself.
@@ -231,10 +241,12 @@ final class AppState: ObservableObject {
             }
             // Live and just-ended streams come back as HLS playlists; mpv's own yt-dlp hook handles those better.
             let direct = stream.flatMap { $0.video.contains("m3u8") || $0.video.contains("/manifest/") ? nil : $0 }
+            Log.info("resolved \(video.id): \(stream == nil ? "no (fallback to page URL)" : direct == nil ? "HLS, using page URL" : "direct")")
             do {
                 try await MPVController.shared.play(video, stream: direct)
                 if Prefs.markWatchedOnPlay { markWatched(video, true) }
             } catch {
+                Log.info("play failed: \(error.localizedDescription)")
                 errorMessage = error.localizedDescription
             }
         }

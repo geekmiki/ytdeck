@@ -21,6 +21,7 @@ final class MPVController {
     func shutdown() {
         if let p = process, p.isRunning { p.terminate() }
         process = nil
+        closeConnection()
         unlink(socketPath)
     }
 
@@ -37,6 +38,7 @@ final class MPVController {
         cmds.append(["loadfile", stream?.video ?? video.watchURL.absoluteString, "replace"])
         cmds.append(["set_property", "pause", false])
         try send(cmds)
+        Log.info("sent to mpv pid \(process?.processIdentifier ?? -1)")
 
         if let pid = process?.processIdentifier {
             Task { @MainActor in
@@ -80,6 +82,7 @@ final class MPVController {
             Task { @MainActor in
                 guard let self, self.process === ended else { return }
                 self.process = nil
+                self.closeConnection()
                 // Re-warm after the user quits the player, so the next video starts fast too.
                 try? await Task.sleep(for: .seconds(1))
                 self.warmUp()
@@ -87,6 +90,7 @@ final class MPVController {
         }
         try p.run()
         process = p
+        Log.info("started mpv pid \(p.processIdentifier): \(args.joined(separator: " "))")
     }
 
     private func waitForSocket() async throws {
@@ -119,15 +123,38 @@ final class MPVController {
         return fd
     }
 
+    /// mpv cancels a client's pending `loadfile` when that client disconnects, so we keep one
+    /// connection open for the life of the mpv process and drain its replies on a background thread.
     private func send(_ commands: [[Any]]) throws {
-        guard let fd = connect() else { throw ProcessError(message: "Couldn't reach mpv.") }
-        defer { close(fd) }
         var payload = Data()
         for c in commands {
             payload += try JSONSerialization.data(withJSONObject: ["command": c])
             payload += Data("\n".utf8)
         }
-        let n = payload.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
-        if n != payload.count { throw ProcessError(message: "Couldn't send the video to mpv.") }
+        for attempt in 0..<2 {
+            if ipcFD == nil { openConnection() }
+            guard let fd = ipcFD else { break }
+            let n = payload.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+            if n == payload.count { return }
+            Log.info("mpv write failed (attempt \(attempt)), reconnecting")
+            closeConnection()
+        }
+        throw ProcessError(message: "Couldn't reach mpv.")
+    }
+
+    private var ipcFD: Int32?
+
+    private func openConnection() {
+        guard let fd = connect() else { return }
+        ipcFD = fd
+        Thread.detachNewThread {
+            var buf = [UInt8](repeating: 0, count: 16384)
+            while read(fd, &buf, buf.count) > 0 {}   // discard replies and events
+        }
+    }
+
+    private func closeConnection() {
+        if let fd = ipcFD { close(fd) }
+        ipcFD = nil
     }
 }
