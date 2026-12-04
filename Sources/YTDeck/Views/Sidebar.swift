@@ -10,6 +10,9 @@ struct Sidebar: View {
                 Label("Subscriptions", systemImage: "play.square.stack").tag(SidebarItem.feed)
                 Label("Recommended", systemImage: "sparkles").tag(SidebarItem.recommendations)
                 Label("History", systemImage: "clock.arrow.circlepath").tag(SidebarItem.history)
+                if !state.searchQuery.isEmpty {
+                    Label(state.searchQuery, systemImage: "magnifyingglass").tag(SidebarItem.search).lineLimit(1)
+                }
             }
             if !state.groups.isEmpty {
                 Section("Groups") {

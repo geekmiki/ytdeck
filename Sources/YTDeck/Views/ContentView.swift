@@ -3,21 +3,30 @@ import UniformTypeIdentifiers
 
 struct ContentView: View {
     @EnvironmentObject var state: AppState
-    @ViewState private var selection: SidebarItem? = .feed
     @ViewState private var search = ""
     @ViewState private var showImporter = false
 
     var body: some View {
         NavigationSplitView {
-            Sidebar(selection: $selection)
+            Sidebar(selection: $state.selection)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 340)
         } detail: {
             detail
                 .navigationTitle(title)
                 .navigationSubtitle(subtitle)
         }
-        .searchable(text: $search, placement: .toolbar, prompt: "Filter videos")
+        .searchable(text: $search, placement: .toolbar, prompt: "Filter, or Return to search YouTube")
+        .onSubmit(of: .search) {
+            state.search(search)
+            search = ""
+        }
         .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button { state.goBack() } label: { Label("Back", systemImage: "chevron.left") }
+                    .disabled(state.backStack.isEmpty)
+                    .keyboardShortcut("[", modifiers: .command)
+                    .help("Back (⌘[)")
+            }
             ToolbarItemGroup(placement: .primaryAction) {
                 if state.isRefreshing {
                     ProgressView(value: Double(state.refreshProgress.done), total: Double(max(state.refreshProgress.total, 1)))
@@ -53,26 +62,37 @@ struct ContentView: View {
         if state.channels.isEmpty {
             EmptyLibraryView(showImporter: $showImporter)
         } else {
-            switch selection ?? .feed {
+            switch selection {
             case .recommendations:
                 RecommendationsView(search: search)
+            case .search:
+                SearchView()
+            case .channel(let id):
+                ChannelView(channelID: id, search: search).id(id)
             case let item:
                 VideoGridView(item: item, search: search)
             }
         }
     }
 
+    private var selection: SidebarItem { state.selection ?? .feed }
+
     private var title: String {
-        switch selection ?? .feed {
+        switch selection {
+        case .search: return state.searchQuery.isEmpty ? "Search" : "“\(state.searchQuery)”"
         case .feed: return "Subscriptions"
         case .recommendations: return "Recommended"
         case .history: return "History"
         case .group(let id): return state.groups.first { $0.id == id }?.name ?? "Group"
-        case .channel(let id): return state.channel(id)?.name ?? "Channel"
+        case .channel(let id): return state.channelName(id)
         }
     }
 
     private var subtitle: String {
+        if case .channel = selection { return "" }
+        if selection == .search {
+            return state.isSearching && state.searchResults.isEmpty ? "Searching YouTube…" : "\(state.searchResults.count) results"
+        }
         if selection == .recommendations {
             if state.isRecommending { return "Updating recommendations…" }
             return state.recommendationsUpdated.map { "\(state.recommendations.count) videos · updated \(Format.ago($0) ?? "")" } ?? ""

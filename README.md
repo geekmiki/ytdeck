@@ -26,6 +26,11 @@ For each one the app fetches YouTube's "up next" list, then ranks candidates by 
 they appear, how well their titles match your history's keywords, and which channels you watch.
 Repeated channels and topics are penalised for variety. `YTDeck --recs` prints the ranking headlessly.
 
+## Search and channel pages
+Type in the toolbar field to filter what's on screen; press Return to search YouTube (results page as you scroll).
+Click a channel in the sidebar, or any channel name on a tile, to open its page (Videos, Shorts, Live).
+Both use YouTube's web client API (`InnerTube.swift`). Headless checks: `YTDeck --search <query>`, `YTDeck --channel <UC id>`.
+
 ## Icon
 `swift scripts/make-icon.swift` redraws `Resources/AppIcon.icns` with Core Graphics.
 

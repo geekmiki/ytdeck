@@ -102,3 +102,42 @@ extension SelfTest {
         return recs.isEmpty ? 1 : 0
     }
 }
+
+extension SelfTest {
+    private static func show(_ v: [Video], _ n: Int = 6) {
+        for x in v.prefix(n) {
+            print("   \(x.id) | \(x.channelName.prefix(18)) [\(x.channelID.isEmpty ? "no id" : "id")] | \(x.title.prefix(50)) | \(Format.duration(x.duration) ?? "-") \(Format.views(x.views) ?? "-") \(Format.ago(x.published) ?? "-")\(x.isShort ? " SHORT" : "")\(x.isLive ? " LIVE" : "")")
+        }
+    }
+
+    /// `YTDeck --search <query>`
+    static func search(_ q: String) async -> Int32 {
+        do {
+            let p1 = try await InnerTube.search(q)
+            print("search “\(q)”: \(p1.videos.count) videos, \(p1.channels.count) channels \(p1.channels.map { "\($0.name) (\($0.subscribers ?? "?"))" }), next page: \(p1.continuation != nil)")
+            show(p1.videos)
+            if let t = p1.continuation {
+                let p2 = try await InnerTube.search(q, continuation: t)
+                print("page 2: \(p2.videos.count) videos"); show(p2.videos, 3)
+            }
+            return p1.videos.isEmpty ? 1 : 0
+        } catch { print("FAIL \(error)"); return 1 }
+    }
+
+    /// `YTDeck --channel <UC id>`
+    static func channel(_ id: String) async -> Int32 {
+        do {
+            for tab in ChannelTab.allCases {
+                let (info, p1) = try await InnerTube.channel(id, tab: tab)
+                if tab == .videos { print("header: \(String(describing: info))") }
+                print("\(tab.label): \(p1.videos.count) items, next page: \(p1.continuation != nil)")
+                show(p1.videos, 3)
+                if tab == .videos, let t = p1.continuation {
+                    let (_, p2) = try await InnerTube.channel(id, tab: tab, continuation: t)
+                    print("Videos page 2: \(p2.videos.count)"); show(p2.videos, 2)
+                }
+            }
+            return 0
+        } catch { print("FAIL \(error)"); return 1 }
+    }
+}

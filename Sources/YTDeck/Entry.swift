@@ -8,6 +8,11 @@ enum Entry {
             Task { exit(await SelfTest.run(args: Array(args.dropFirst()))) }
             dispatchMain()
         }
+        if args.first == "--search" || args.first == "--channel", args.count > 1 {
+            let arg = args.dropFirst().joined(separator: " ")
+            Task { exit(args.first == "--search" ? await SelfTest.search(arg) : await SelfTest.channel(arg)) }
+            dispatchMain()
+        }
         if args.first == "--recs" {
             Task { exit(await SelfTest.recommendations()) }
             dispatchMain()

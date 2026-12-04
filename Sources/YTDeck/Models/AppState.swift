@@ -6,6 +6,7 @@ enum SidebarItem: Hashable {
     case feed
     case recommendations
     case history
+    case search
     case group(String)
     case channel(String)
 }
@@ -25,6 +26,27 @@ final class AppState: ObservableObject {
     @Published var playingID: String?
     @Published var errorMessage: String?
 
+    // Navigation. Any channel, subscribed or not, opens as .channel(id).
+    @Published var selection: SidebarItem? = .feed {
+        didSet {
+            guard oldValue != selection, let old = oldValue, !navigatingBack else { return }
+            backStack.append(old)
+            if backStack.count > 50 { backStack.removeFirst() }
+        }
+    }
+    @Published private(set) var backStack: [SidebarItem] = []
+    private var navigatingBack = false
+    /// Names and headers of channels seen in search results or opened pages.
+    @Published var channelInfo: [String: ChannelInfo] = [:]
+
+    // YouTube search
+    @Published var searchQuery = ""
+    @Published var searchResults: [Video] = []
+    @Published var searchChannels: [ChannelInfo] = []
+    @Published var isSearching = false
+    private var searchToken: String?
+    private var searchTask: Task<Void, Never>?
+
     @Published var recommendations: [Recommendation] = []
     @Published var isRecommending = false
     @Published var recommendationsUpdated: Date?
@@ -36,11 +58,14 @@ final class AppState: ObservableObject {
 
     init() {
         load()
-        // Test hook: `YTDeck --play <videoID>` from a shell plays a video through the real UI path.
+        // Test hook: `YTDeck --play <videoID | search:<q> | channel:<UC id> | back>` drives the running app.
         DistributedNotificationCenter.default().addObserver(forName: .init("local.ytdeck.play"), object: nil, queue: .main) { [weak self] n in
             guard let id = n.object as? String else { return }
             MainActor.assumeIsolated {
                 guard let self else { return }
+                if id.hasPrefix("search:") { return self.search(String(id.dropFirst(7))) }
+                if id.hasPrefix("channel:") { return self.openChannel(id: String(id.dropFirst(8)), name: "") }
+                if id == "back" { return self.goBack() }
                 let v = self.videos.first { $0.id == id } ?? Video(id: id, title: id, channelID: "", channelName: "", published: nil)
                 self.play(v)
             }
@@ -164,11 +189,7 @@ final class AppState: ObservableObject {
     }
 
     func subscribe(to video: Video) {
-        guard !video.channelID.isEmpty, channel(video.channelID) == nil else { return }
-        channels.append(Channel(id: video.channelID, name: video.channelName, thumbnail: nil))
-        channels.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        saveLibrary()
-        refresh()
+        subscribe(id: video.channelID, name: video.channelName, avatar: channelInfo[video.channelID]?.avatar)
     }
 
     private func saveHistory() {
@@ -207,6 +228,77 @@ final class AppState: ObservableObject {
     }
 
     func channel(_ id: String) -> Channel? { channels.first { $0.id == id } }
+
+    func channelName(_ id: String) -> String {
+        channel(id)?.name ?? channelInfo[id]?.name ?? videos.first { $0.channelID == id }?.channelName ?? "Channel"
+    }
+
+    // MARK: Navigation
+
+    func goBack() {
+        guard let prev = backStack.popLast() else { return }
+        navigatingBack = true
+        selection = prev
+        navigatingBack = false
+    }
+
+    func openChannel(id: String, name: String) {
+        guard !id.isEmpty else { return }
+        if channelInfo[id] == nil, channel(id) == nil { channelInfo[id] = ChannelInfo(id: id, name: name) }
+        selection = .channel(id)
+    }
+
+    func isSubscribed(_ id: String) -> Bool { channel(id) != nil }
+
+    func subscribe(id: String, name: String, avatar: String?) {
+        guard !id.isEmpty, channel(id) == nil else { return }
+        channels.append(Channel(id: id, name: name, thumbnail: avatar))
+        channels.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        saveLibrary()
+        refresh()
+    }
+
+    // MARK: YouTube search
+
+    func search(_ query: String) {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        searchTask?.cancel()
+        searchQuery = q
+        searchResults = []; searchChannels = []; searchToken = nil
+        selection = .search
+        isSearching = true
+        Log.info("search: \(q)")
+        searchTask = Task {
+            defer { isSearching = false }
+            do {
+                let page = try await InnerTube.search(q)
+                guard !Task.isCancelled, searchQuery == q else { return }
+                searchResults = page.videos
+                searchChannels = page.channels
+                searchToken = page.continuation
+                for c in page.channels { channelInfo[c.id] = c }
+                Log.info("search results: \(page.videos.count) videos, \(page.channels.count) channels")
+            } catch {
+                errorMessage = "Search failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    var canLoadMoreSearch: Bool { searchToken != nil }
+
+    func loadMoreSearch() {
+        guard let token = searchToken, !isSearching else { return }
+        isSearching = true
+        let q = searchQuery
+        searchTask = Task {
+            defer { isSearching = false }
+            guard let page = try? await InnerTube.search(q, continuation: token), searchQuery == q else { return }
+            let have = Set(searchResults.map(\.id))
+            searchResults += page.videos.filter { !have.contains($0.id) }
+            searchToken = page.videos.isEmpty ? nil : page.continuation
+        }
+    }
 
     // MARK: Feed
 
@@ -304,7 +396,7 @@ final class AppState: ObservableObject {
                 videos.first { $0.id == h.videoID } ??
                     Video(id: h.videoID, title: h.title, channelID: h.channelID, channelName: h.channelName, published: nil)
             }.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
-        case .recommendations: return []
+        case .recommendations, .search: return []
         }
         if hideShorts { list.removeAll { $0.isShort } }
         if hideWatched { list.removeAll { watched.contains($0.id) } }

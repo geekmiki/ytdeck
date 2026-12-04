@@ -115,7 +115,7 @@ struct VideoTile: View {
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 if showChannel {
-                    Text(video.channelName).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                    ChannelLink(id: video.channelID, name: video.channelName)
                 }
                 Text(meta).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
                 if let reason {
@@ -182,5 +182,23 @@ struct VideoTile: View {
 
     private var meta: String {
         [Format.views(video.views), Format.ago(video.published)].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+/// A channel name that opens the channel page when clicked.
+struct ChannelLink: View {
+    @EnvironmentObject var state: AppState
+    let id: String
+    let name: String
+    @ViewState private var hover = false
+
+    var body: some View {
+        Text(name)
+            .font(.system(size: 12))
+            .foregroundStyle(hover && !id.isEmpty ? .primary : .secondary)
+            .underline(hover && !id.isEmpty)
+            .lineLimit(1)
+            .onHover { hover = $0 }
+            .onTapGesture { if !id.isEmpty { state.openChannel(id: id, name: name) } }
     }
 }
