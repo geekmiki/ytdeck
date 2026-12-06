@@ -63,6 +63,7 @@ enum Prefs {
             PrefKey.tileSize: 280.0,
             PrefKey.useFreeTubeHistory: true,
         ])
+        d.register(defaults: SponsorBlock.defaults)
     }
 
     static var maxHeight: Int { d.integer(forKey: PrefKey.maxHeight) }

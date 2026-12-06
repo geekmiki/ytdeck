@@ -35,11 +35,11 @@ final class MPVController {
         var cmds: [[Any]] = []
         cmds.append(["set_property", "options/ytdl-format", Prefs.formatSelector])
         // Per-file options, so the separate audio track and title don't leak into later queue entries.
-        var opts = ["force-media-title=" + Self.quote(video.title)]
+        var opts = Self.fileOptions(video)
         if let a = stream?.audio { opts.append("audio-files-append=" + Self.quote(a)) }
         cmds.append(["loadfile", stream?.video ?? video.watchURL.absoluteString, "replace", -1, opts.joined(separator: ",")])
         for v in queue {
-            cmds.append(["loadfile", v.watchURL.absoluteString, "append", -1, "force-media-title=" + Self.quote(v.title)])
+            cmds.append(["loadfile", v.watchURL.absoluteString, "append", -1, Self.fileOptions(v).joined(separator: ",")])
         }
         cmds.append(["set_property", "pause", false])
         try send(cmds)
@@ -56,8 +56,15 @@ final class MPVController {
     /// Adds videos to the end of mpv's playlist without interrupting playback.
     func append(_ videos: [Video]) throws {
         guard isRunning, !videos.isEmpty else { return }
-        try send(videos.map { ["loadfile", $0.watchURL.absoluteString, "append", -1, "force-media-title=" + Self.quote($0.title)] })
+        try send(videos.map { ["loadfile", $0.watchURL.absoluteString, "append", -1, Self.fileOptions($0).joined(separator: ",")] })
         Log.info("queued \(videos.count) more in mpv")
+    }
+
+    /// Options that apply to one playlist entry only: its title, and what the SponsorBlock script needs.
+    private static func fileOptions(_ v: Video) -> [String] {
+        var o = ["force-media-title=" + quote(v.title)]
+        if let sb = SponsorBlock.scriptOption(for: v.id) { o.append("script-opts-append=" + quote(sb)) }
+        return o
     }
 
     /// mpv's length-prefixed quoting for option values (handles commas, colons and quotes).
@@ -85,6 +92,7 @@ final class MPVController {
             "--terminal=no",
         ]
         if let ytdlp = Tools.ytdlp { args.append("--script-opts=ytdl_hook-ytdl_path=\(ytdlp)") }
+        if let sb = SponsorBlock.scriptPath { args.append("--scripts-append=\(sb)") }
         // mpv's own log, for diagnosing playback problems. The previous run's log is kept as .prev.
         let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs")
         let mpvLog = logs.appendingPathComponent("YTDeck-mpv.log"), prev = logs.appendingPathComponent("YTDeck-mpv.prev.log")

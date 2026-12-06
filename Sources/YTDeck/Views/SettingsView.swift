@@ -4,6 +4,7 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             PlaybackSettings().tabItem { Label("Playback", systemImage: "play.rectangle") }
+            SponsorBlockSettings().tabItem { Label("SponsorBlock", systemImage: "forward.end.alt") }
             FeedSettings().tabItem { Label("Feed", systemImage: "list.bullet.rectangle") }
             ToolsSettings().tabItem { Label("Tools", systemImage: "wrench.and.screwdriver") }
         }
@@ -65,6 +66,53 @@ private struct PlaybackSettings: View {
         Task { await StreamResolver.shared.clear() }
         MPVController.shared.shutdown()
         MPVController.shared.warmUp()
+    }
+}
+
+private struct SponsorBlockSettings: View {
+    @AppStorage(SponsorBlock.enabledKey) private var enabled = true
+    @AppStorage(SponsorBlock.reportKey) private var report = true
+    @AppStorage(SponsorBlock.serverKey) private var server = SponsorBlock.defaultServer
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Skip sponsors and other segments (SponsorBlock)", isOn: $enabled)
+                Text("Segments are submitted by the SponsorBlock community. Only a short hash prefix of the video id is sent, so the server can't tell what you watch. In the player, Enter skips an announced segment and b goes back to one that was skipped.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Categories") {
+                ForEach(SponsorBlock.categories) { CategoryRow(category: $0) }
+            }
+            .disabled(!enabled)
+            Section("Advanced") {
+                Toggle("Count my skips on the server (helps segment authors)", isOn: $report)
+                TextField("Server", text: $server, prompt: Text(SponsorBlock.defaultServer))
+            }
+            .disabled(!enabled)
+        }
+        .formStyle(.grouped)
+    }
+
+    private struct CategoryRow: View {
+        let category: SponsorBlock.Category
+        @AppStorage private var action: String
+
+        init(category: SponsorBlock.Category) {
+            self.category = category
+            _action = AppStorage(wrappedValue: category.defaultAction.rawValue, category.prefKey)
+        }
+
+        var body: some View {
+            Picker(selection: $action) {
+                ForEach(SponsorBlock.Action.allCases) { Text($0.label).tag($0.rawValue) }
+            } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(category.name)
+                    Text(category.detail).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 }
 

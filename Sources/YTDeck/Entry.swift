@@ -21,6 +21,13 @@ enum Entry {
             Task { exit(await SelfTest.playlists(args.dropFirst().joined(separator: " "))) }
             dispatchMain()
         }
+        if args.first == "--sponsorblock", args.count > 1 {
+            // Prints what the bundled mpv script receives for a video; used by the headless SponsorBlock check.
+            Prefs.registerDefaults()
+            print(SponsorBlock.scriptPath ?? "no script")
+            print(SponsorBlock.scriptOption(for: args[1]) ?? "off")
+            exit(0)
+        }
         if args.first == "--recs" {
             Task { exit(await SelfTest.recommendations()) }
             dispatchMain()
