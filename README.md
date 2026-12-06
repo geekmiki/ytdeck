@@ -38,6 +38,9 @@ Both use YouTube's web client API (`InnerTube.swift`). Headless checks: `YTDeck 
 ## SponsorBlock
 Sponsors and other community-marked segments are skipped in mpv by `Resources/sponsorblock.lua`, which the app loads into mpv and feeds per video (id, a 4-character hash prefix for the API, the chosen categories). Settings → SponsorBlock sets an action per category: skip, ask (Enter skips), or leave. In the player, b jumps back to the last skipped segment. Segments also show up as chapters. `YTDeck --sponsorblock <id>` prints what the script receives.
 
+## Mini player
+mpv can't use macOS's own picture-in-picture, so `Resources/miniplayer.lua` turns its window into a small borderless one that floats on top in a screen corner, on every desktop. Toggle with M in the player or ⇧⌘M in YTDeck; Settings → Playback sets the corner, the size and whether videos open in it. On macOS an open mpv window only moves when `force-window-position` is set, and it has to be resized before it is moved.
+
 ## Installing on another Mac
 The app is signed ad hoc, not with a Developer ID, so on a Mac that didn't build it Gatekeeper blocks the first launch. Right-click YTDeck in Applications and choose Open (or allow it in System Settings → Privacy & Security). It still needs yt-dlp and mpv from Homebrew.
 

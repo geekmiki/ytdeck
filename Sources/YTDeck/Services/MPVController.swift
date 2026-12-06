@@ -34,6 +34,8 @@ final class MPVController {
         }
         var cmds: [[Any]] = []
         cmds.append(["set_property", "options/ytdl-format", Prefs.formatSelector])
+        cmds.append(Self.miniConfig)
+        if Prefs.miniStart { cmds.append(["script-message", "ytdeck-mini", "on"]) }
         // Per-file options, so the separate audio track and title don't leak into later queue entries.
         var opts = Self.fileOptions(video)
         if let a = stream?.audio { opts.append("audio-files-append=" + Self.quote(a)) }
@@ -45,12 +47,27 @@ final class MPVController {
         try send(cmds)
         Log.info("sent to mpv pid \(process?.processIdentifier ?? -1)\(queue.isEmpty ? "" : " with \(queue.count) queued")")
 
-        if let pid = process?.processIdentifier {
+        // A mini player shouldn't take the keyboard away from what you're doing.
+        if let pid = process?.processIdentifier, !Prefs.miniStart {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(400))
                 NSRunningApplication(processIdentifier: pid)?.activate()
             }
         }
+    }
+
+    private static var miniConfig: [Any] { ["script-message", "ytdeck-mini", "config", Prefs.miniCorner, String(Prefs.miniSize), "40"] }
+
+    /// Switches the player between its normal window and the mini player.
+    func toggleMini() {
+        guard isRunning else { return }
+        try? send([Self.miniConfig, ["script-message", "ytdeck-mini", "toggle"]])
+    }
+
+    /// Applies changed mini player settings to the running player.
+    func updateMiniConfig() {
+        guard isRunning else { return }
+        try? send([Self.miniConfig])
     }
 
     /// Adds videos to the end of mpv's playlist without interrupting playback.
@@ -93,6 +110,7 @@ final class MPVController {
         ]
         if let ytdlp = Tools.ytdlp { args.append("--script-opts=ytdl_hook-ytdl_path=\(ytdlp)") }
         if let sb = SponsorBlock.scriptPath { args.append("--scripts-append=\(sb)") }
+        if let mini = Prefs.resource("miniplayer.lua") { args.append("--scripts-append=\(mini)") }
         // mpv's own log, for diagnosing playback problems. The previous run's log is kept as .prev.
         let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs")
         let mpvLog = logs.appendingPathComponent("YTDeck-mpv.log"), prev = logs.appendingPathComponent("YTDeck-mpv.prev.log")

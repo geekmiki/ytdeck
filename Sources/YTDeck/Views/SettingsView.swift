@@ -22,6 +22,9 @@ private struct PlaybackSettings: View {
     @AppStorage(PrefKey.prefetchOnHover) private var prefetch = true
     @AppStorage(PrefKey.keepPlayerWarm) private var keepWarm = true
     @AppStorage(PrefKey.markWatchedOnPlay) private var markWatched = true
+    @AppStorage(PrefKey.miniStart) private var miniStart = false
+    @AppStorage(PrefKey.miniCorner) private var miniCorner = MiniCorner.bottomRight.rawValue
+    @AppStorage(PrefKey.miniSize) private var miniSize = 25
 
     var body: some View {
         Form {
@@ -50,6 +53,22 @@ private struct PlaybackSettings: View {
                 Toggle("Hardware decoding (VideoToolbox)", isOn: $hwdec)
             }
             Section {
+                Toggle("Open videos in the mini player", isOn: $miniStart)
+                Picker("Corner", selection: $miniCorner) {
+                    ForEach(MiniCorner.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+                Picker("Size", selection: $miniSize) {
+                    Text("Small").tag(15)
+                    Text("Medium").tag(25)
+                    Text("Large").tag(35)
+                }
+            } header: {
+                Text("Mini player")
+            } footer: {
+                Text("A small window that floats above other windows in a corner of the screen, on every desktop. Switch with M in the player or ⇧⌘M in YTDeck. Drag it to move it.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
                 Toggle("Mark videos as watched when played", isOn: $markWatched)
             }
         }
@@ -60,6 +79,8 @@ private struct PlaybackSettings: View {
         .onChange(of: customFormat) { restartPlayer() }
         .onChange(of: hwdec) { restartPlayer() }
         .onChange(of: keepWarm) { restartPlayer() }
+        .onChange(of: miniCorner) { MPVController.shared.updateMiniConfig() }
+        .onChange(of: miniSize) { MPVController.shared.updateMiniConfig() }
     }
 
     private func restartPlayer() {

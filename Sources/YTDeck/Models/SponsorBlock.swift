@@ -68,10 +68,5 @@ enum SponsorBlock {
     }
 
     /// The bundled mpv script: inside the app, or in the source tree when run from `swift build`.
-    static var scriptPath: String? {
-        if let p = Bundle.main.path(forResource: "sponsorblock", ofType: "lua") { return p }
-        let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../Resources/sponsorblock.lua").standardized.path
-        return FileManager.default.fileExists(atPath: src) ? src : nil
-    }
+    static var scriptPath: String? { Prefs.resource("sponsorblock.lua") }
 }

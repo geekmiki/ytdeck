@@ -14,7 +14,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/YTDeck"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 [[ -f Resources/AppIcon.icns ]] && cp Resources/AppIcon.icns "$APP/Contents/Resources/"
-cp Resources/sponsorblock.lua "$APP/Contents/Resources/"
+cp Resources/sponsorblock.lua Resources/miniplayer.lua "$APP/Contents/Resources/"
 codesign --force --sign - "$APP" >/dev/null
 echo "Built $PWD/$APP"
 

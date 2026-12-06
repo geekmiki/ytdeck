@@ -22,6 +22,22 @@ enum PrefKey {
     static let concurrency = "concurrency"
     static let tileSize = "tileSize"
     static let useFreeTubeHistory = "useFreeTubeHistory"
+    static let miniStart = "mini.startInMini"
+    static let miniCorner = "mini.corner"
+    static let miniSize = "mini.size"
+}
+
+enum MiniCorner: String, CaseIterable, Identifiable {
+    case topLeft = "top-left", topRight = "top-right", bottomLeft = "bottom-left", bottomRight = "bottom-right"
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .topLeft: return "Top left"
+        case .topRight: return "Top right"
+        case .bottomLeft: return "Bottom left"
+        case .bottomRight: return "Bottom right"
+        }
+    }
 }
 
 enum VideoCodec: String, CaseIterable, Identifiable {
@@ -64,6 +80,20 @@ enum Prefs {
             PrefKey.useFreeTubeHistory: true,
         ])
         d.register(defaults: SponsorBlock.defaults)
+        d.register(defaults: [PrefKey.miniStart: false, PrefKey.miniCorner: MiniCorner.bottomRight.rawValue, PrefKey.miniSize: 25])
+    }
+
+    static var miniStart: Bool { d.bool(forKey: PrefKey.miniStart) }
+    static var miniCorner: String { MiniCorner(rawValue: d.string(forKey: PrefKey.miniCorner) ?? "")?.rawValue ?? MiniCorner.bottomRight.rawValue }
+    static var miniSize: Int { min(60, max(10, d.integer(forKey: PrefKey.miniSize))) }
+
+    /// A file shipped in the app's Resources, or in the source tree when run from `swift build`.
+    static func resource(_ name: String) -> String? {
+        let parts = name.split(separator: ".")
+        if let p = Bundle.main.path(forResource: String(parts[0]), ofType: String(parts[1])) { return p }
+        let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../Resources/\(name)").standardized.path
+        return FileManager.default.fileExists(atPath: src) ? src : nil
     }
 
     static var maxHeight: Int { d.integer(forKey: PrefKey.maxHeight) }
