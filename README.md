@@ -65,3 +65,6 @@ The app is signed ad hoc, not with a Developer ID, so on a Mac that didn't build
 ## Notes
 - `@State` is a macro whose plugin ships only with full Xcode, so views use `@ViewState` (an alias of the wrapper).
 - Data lives in `~/Library/Application Support/YTDeck/` (library.json, history.json).
+
+## License
+MIT, see [LICENSE](LICENSE). YTDeck is not affiliated with YouTube or Google.
