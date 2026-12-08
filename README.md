@@ -1,6 +1,6 @@
 # YTDeck
 
-A native macOS front end for yt-dlp. Imports your subscriptions (FreeTube, NewPipe or YouTube Takeout),
+A native macOS front end for yt-dlp. Imports your subscriptions (FreeTube, YouTube Takeout, NewPipe, Piped, Invidious, LibreTube, OPML or a list of links),
 shows the latest uploads in a grid, and plays them in mpv with a near-instant start.
 
 ## Requirements
@@ -14,6 +14,21 @@ scripts/package.sh               # also makes build/YTDeck-<version>.dmg (drag t
 scripts/package.sh --install     # and installs /Applications/YTDeck.app, then launches it
 build/YTDeck.app/Contents/MacOS/YTDeck --selftest   # headless pipeline check with timings
 ```
+
+## Importing subscriptions
+The toolbar's Import menu replaces your subscriptions with a file, adds a file to them, or adds channels you paste. The format is detected from the content:
+
+| Source | File |
+|---|---|
+| FreeTube | `profiles.db` (read directly from FreeTube's folder) or an exported `.db`/`.json`; profiles become groups |
+| YouTube / Google Takeout | `subscriptions.csv` (header in any language) or the older `subscriptions.json` |
+| NewPipe, Piped | JSON export |
+| Invidious | JSON export (`"subscriptions": ["UC…"]`) or OPML |
+| LibreTube | JSON backup; channel groups are kept |
+| OPML | RSS readers, YouTube's old export; folders become groups |
+| A list | one channel per line: link, `UC…` id or `@handle`; `# Name` starts a group |
+
+Anything else is scanned for channel ids. `@handles` and `/c/` or `/user/` links are resolved to channel ids through YouTube, and channels without a name get it from their RSS feed. `YTDeck --import <file>` shows what a file would import without changing anything.
 
 ## How the fast start works
 1. The feed comes from each channel's RSS feed (all channels in well under a second);

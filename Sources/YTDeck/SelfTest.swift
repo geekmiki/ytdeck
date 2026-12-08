@@ -12,7 +12,7 @@ enum SelfTest {
         let file = args.first.map { URL(fileURLWithPath: $0) } ?? SubscriptionImporter.freeTubeProfilesURL
 
         var s = t()
-        guard let lib = try? SubscriptionImporter.load(from: file) else { print("FAIL import \(file.path)"); return 1 }
+        guard let lib = try? await SubscriptionImporter.load(from: file) else { print("FAIL import \(file.path)"); return 1 }
         print("import: \(lib.channels.count) channels, \(lib.groups.count) groups [\(lib.groups.map { "\($0.name) (\($0.channelIDs.count))" }.joined(separator: ", "))] in \(ms(s))")
 
         s = t()

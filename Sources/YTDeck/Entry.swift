@@ -21,6 +21,18 @@ enum Entry {
             Task { exit(await SelfTest.playlists(args.dropFirst().joined(separator: " "))) }
             dispatchMain()
         }
+        if args.first == "--import", args.count > 1 {
+            // Parses a subscriptions file (and resolves handles online) without touching the library.
+            Task {
+                do {
+                    let r = try await SubscriptionImporter.load(from: URL(fileURLWithPath: args[1]))
+                    print("\(r.format): \(r.channels.count) channels, groups \(r.groups.map { "\($0.name) (\($0.channelIDs.count))" }), skipped \(r.skipped)")
+                    for c in r.channels.prefix(4) { print("   \(c.id) \(c.name)") }
+                    exit(0)
+                } catch { print("FAIL \(error.localizedDescription)"); exit(1) }
+            }
+            dispatchMain()
+        }
         if args.first == "--sponsorblock", args.count > 1 {
             // Prints what the bundled mpv script receives for a video; used by the headless SponsorBlock check.
             Prefs.registerDefaults()

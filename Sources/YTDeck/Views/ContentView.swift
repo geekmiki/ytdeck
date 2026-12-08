@@ -5,6 +5,8 @@ struct ContentView: View {
     @EnvironmentObject var state: AppState
     @ViewState private var search = ""
     @ViewState private var showImporter = false
+    @ViewState private var importMerges = false
+    @ViewState private var showPaste = false
 
     var body: some View {
         NavigationSplitView {
@@ -35,19 +37,33 @@ struct ContentView: View {
                 Button { state.refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                     .disabled(state.channels.isEmpty)
                     .help("Fetch the latest videos (⌘R)")
+                if state.isImporting { ProgressView().controlSize(.small).help("Importing subscriptions…") }
                 Menu {
                     if state.hasFreeTubeData {
                         Button("Import from FreeTube") { state.importFreeTube() }
                     }
-                    Button("Import from File…") { showImporter = true }
+                    Button("Import from File (replace)…") { importMerges = false; showImporter = true }
+                    Button("Add from File…") { importMerges = true; showImporter = true }
+                        .disabled(state.channels.isEmpty)
+                    Divider()
+                    Button("Add Channels by Link or @handle…") { showPaste = true }
                 } label: {
                     Label("Import Subscriptions", systemImage: "square.and.arrow.down")
                 }
-                .help("Import a FreeTube, NewPipe or YouTube Takeout subscriptions list")
+                .disabled(state.isImporting)
+                .help("Import subscriptions from FreeTube, YouTube Takeout, NewPipe, Piped, Invidious, LibreTube, OPML or a list of links")
             }
         }
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.data, .json, .commaSeparatedText, .plainText]) { result in
-            if case .success(let url) = result { state.importSubscriptions(from: url) }
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.data, .json, .commaSeparatedText, .plainText, .xml, .text]) { result in
+            if case .success(let url) = result { state.importSubscriptions(from: url, merge: importMerges) }
+        }
+        .sheet(isPresented: $showPaste) { PasteChannelsSheet() }
+        .alert("Subscriptions imported", isPresented: Binding(
+            get: { state.importSummary != nil }, set: { if !$0 { state.importSummary = nil } }
+        )) {
+            Button("OK") { state.importSummary = nil }
+        } message: {
+            Text(state.importSummary ?? "")
         }
         .alert("Something went wrong", isPresented: Binding(
             get: { state.errorMessage != nil }, set: { if !$0 { state.errorMessage = nil } }
@@ -186,5 +202,36 @@ struct RecommendationsView: View {
             let stale = state.recommendationsUpdated.map { Date().timeIntervalSince($0) > 3 * 3600 } ?? true
             if stale && !state.isRecommending { state.updateRecommendations() }
         }
+    }
+}
+
+/// Paste channel links, ids or @handles (one per line) to add them to the subscriptions.
+struct PasteChannelsSheet: View {
+    @EnvironmentObject var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    @ViewState private var text = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Add Channels").font(.headline)
+            Text("One per line: a channel link, a UC… id or an @handle. A line like “# Music” starts a group.")
+                .font(.callout).foregroundStyle(.secondary)
+            TextEditor(text: $text)
+                .font(.body.monospaced())
+                .frame(minHeight: 180)
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Add") {
+                    state.importSubscriptions(data: Data(text.utf8), merge: true)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
     }
 }

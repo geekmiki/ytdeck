@@ -233,19 +233,57 @@ final class AppState: ObservableObject {
 
     func importFreeTube() { importSubscriptions(from: SubscriptionImporter.freeTubeProfilesURL) }
 
-    func importSubscriptions(from url: URL) {
+    @Published var isImporting = false
+    @Published var importSummary: String?
+
+    /// Imports a subscriptions file. `merge` adds to the current subscriptions instead of replacing them.
+    func importSubscriptions(from url: URL, merge: Bool = false) {
         let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        do {
-            let r = try SubscriptionImporter.load(from: url)
-            channels = r.channels
-            groups = r.groups
-            let ids = Set(r.channels.map(\.id))
-            videos.removeAll { !ids.contains($0.channelID) }
-            saveLibrary()
-            refresh()
-        } catch {
+        let data: Data
+        do { data = try Data(contentsOf: url) } catch {
+            if scoped { url.stopAccessingSecurityScopedResource() }
             errorMessage = error.localizedDescription
+            return
+        }
+        if scoped { url.stopAccessingSecurityScopedResource() }
+        importSubscriptions(data: data, merge: merge)
+    }
+
+    func importSubscriptions(data: Data, merge: Bool) {
+        isImporting = true
+        Task {
+            defer { isImporting = false }
+            do {
+                let r = try await SubscriptionImporter.resolve(SubscriptionImporter.parse(data))
+                let before = Set(channels.map(\.id))
+                if merge {
+                    for c in r.channels where !before.contains(c.id) { channels.append(c) }
+                    channels.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+                    for g in r.groups {
+                        if let i = groups.firstIndex(where: { $0.name == g.name }) {
+                            groups[i].channelIDs += g.channelIDs.filter { !groups[i].channelIDs.contains($0) }
+                        } else {
+                            groups.append(g)
+                        }
+                    }
+                } else {
+                    channels = r.channels
+                    groups = r.groups
+                    let ids = Set(r.channels.map(\.id))
+                    videos.removeAll { !ids.contains($0.channelID) }
+                }
+                let added = r.channels.filter { !before.contains($0.id) }.count
+                var summary = "\(r.format): \(r.channels.count) channels"
+                if merge { summary += ", \(added) new" }
+                if !r.groups.isEmpty { summary += ", \(r.groups.count) groups" }
+                if !r.skipped.isEmpty { summary += ". Not found: \(r.skipped.prefix(5).joined(separator: ", "))\(r.skipped.count > 5 ? "…" : "")" }
+                importSummary = summary
+                Log.info("import \(summary)")
+                saveLibrary()
+                refresh()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 
