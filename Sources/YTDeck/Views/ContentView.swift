@@ -47,11 +47,13 @@ struct ContentView: View {
                         .disabled(state.channels.isEmpty)
                     Divider()
                     Button("Add Channels by Link or @handle…") { showPaste = true }
+                    Divider()
+                    ExportSubscriptionsMenu(state: state)
                 } label: {
-                    Label("Import Subscriptions", systemImage: "square.and.arrow.down")
+                    Label("Import / Export Subscriptions", systemImage: "square.and.arrow.down")
                 }
                 .disabled(state.isImporting)
-                .help("Import subscriptions from FreeTube, YouTube Takeout, NewPipe, Piped, Invidious, LibreTube, OPML or a list of links")
+                .help("Import subscriptions from FreeTube, YouTube Takeout, NewPipe, Piped, Invidious, LibreTube, OPML or a list of links, or export them")
             }
         }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.data, .json, .commaSeparatedText, .plainText, .xml, .text]) { result in
@@ -122,6 +124,22 @@ struct ContentView: View {
         var s = "Updated \(Format.ago(d) ?? "")"
         if !state.failedChannels.isEmpty { s += " · \(state.failedChannels.count) channels failed" }
         return s
+    }
+}
+
+/// "Export Subscriptions" submenu, shared by the toolbar menu and the File menu.
+struct ExportSubscriptionsMenu: View {
+    @ObservedObject var state: AppState
+
+    init(state: AppState) { self.state = state }
+
+    var body: some View {
+        Menu("Export Subscriptions") {
+            ForEach(SubscriptionExporter.Format.allCases) { format in
+                Button(format.title) { state.exportSubscriptions(as: format) }
+            }
+        }
+        .disabled(state.channels.isEmpty)
     }
 }
 

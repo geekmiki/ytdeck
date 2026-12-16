@@ -42,6 +42,9 @@ struct YTDeckApp: App {
             CommandGroup(after: .newItem) {
                 Button("Refresh Feed") { state.refresh() }.keyboardShortcut("r")
             }
+            CommandGroup(after: .importExport) {
+                ExportSubscriptionsMenu(state: state)
+            }
             CommandGroup(after: .toolbar) {
                 Button("Mini Player") { MPVController.shared.toggleMini() }.keyboardShortcut("m", modifiers: [.command, .shift])
             }

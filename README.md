@@ -30,6 +30,15 @@ The toolbar's Import menu replaces your subscriptions with a file, adds a file t
 
 Anything else is scanned for channel ids. `@handles` and `/c/` or `/user/` links are resolved to channel ids through YouTube, and channels without a name get it from their RSS feed. `YTDeck --import <file>` shows what a file would import without changing anything.
 
+## Exporting subscriptions
+The same toolbar menu, and File › Export Subscriptions, save your subscriptions as:
+- **FreeTube** (`.db`): one profile per group plus "All Channels", so groups come back when you import the file in FreeTube or YTDeck;
+- **NewPipe** (`.json`), also read by Piped, LibreTube, Invidious and FreeTube;
+- **YouTube Takeout** (`subscriptions.csv`);
+- **OPML**, for RSS readers, with one folder per group.
+
+`YTDeck --export freeTube|newPipe|takeoutCSV|opml <subscriptions-file> <output>` converts a file from the command line.
+
 ## How the fast start works
 1. The feed comes from each channel's RSS feed (all channels in well under a second);
    yt-dlp then fills in durations and view counts in the background.

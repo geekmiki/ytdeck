@@ -33,6 +33,20 @@ enum Entry {
             }
             dispatchMain()
         }
+        if args.first == "--export", args.count > 3, let format = SubscriptionExporter.Format(rawValue: args[1]) {
+            // `--export freeTube|newPipe|takeoutCSV|opml <subscriptions-file> <output>`: converts a file
+            // without touching the library (used to check that exports import back).
+            Task {
+                do {
+                    let r = try await SubscriptionImporter.load(from: URL(fileURLWithPath: args[2]))
+                    try SubscriptionExporter.export(channels: r.channels, groups: r.groups, as: format)
+                        .write(to: URL(fileURLWithPath: args[3]))
+                    print("exported \(r.channels.count) channels, \(r.groups.count) groups as \(format.rawValue)")
+                    exit(0)
+                } catch { print("FAIL \(error.localizedDescription)"); exit(1) }
+            }
+            dispatchMain()
+        }
         if args.first == "--sponsorblock", args.count > 1 {
             // Prints what the bundled mpv script receives for a video; used by the headless SponsorBlock check.
             Prefs.registerDefaults()

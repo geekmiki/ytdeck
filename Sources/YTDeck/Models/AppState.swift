@@ -287,6 +287,26 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Asks where to save, then writes the subscriptions (and groups, where the format has them).
+    func exportSubscriptions(as format: SubscriptionExporter.Format) {
+        guard !channels.isEmpty else { return }
+        let panel = NSSavePanel()
+        panel.title = "Export Subscriptions"
+        panel.message = "Export \(channels.count) channels as \(format.title)"
+        panel.nameFieldStringValue = format.defaultFileName
+        panel.allowedContentTypes = [format.contentType]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try SubscriptionExporter.export(channels: channels, groups: groups, as: format)
+            try data.write(to: url, options: .atomic)
+            Log.info("export \(format.rawValue): \(channels.count) channels, \(groups.count) groups → \(url.lastPathComponent)")
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     func unsubscribe(_ id: String) {
         channels.removeAll { $0.id == id }
         videos.removeAll { $0.channelID == id }
