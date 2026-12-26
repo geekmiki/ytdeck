@@ -4,6 +4,14 @@ struct ResolvedStream {
     var video: String
     var audio: String?      // nil when the format is already muxed
     var expires: Date
+    /// YouTube answers 403 on some fresh URLs for the first few seconds; yt-dlp tells us until when.
+    var availableAt: Date?
+
+    /// Waits until YouTube accepts the URLs. Returns at once for a video prefetched a few seconds ago.
+    func waitUntilAvailable() async throws {
+        guard let t = availableAt?.timeIntervalSinceNow, t > 0 else { return }
+        try await Task.sleep(for: .seconds(min(t, 30)))
+    }
 }
 
 /// Turns a video id into direct stream URLs with yt-dlp, ahead of time when possible.
@@ -29,6 +37,8 @@ actor StreamResolver {
         if let c = cache[key(id)], c.expires > Date().addingTimeInterval(60) { return true }
         return false
     }
+
+    func forget(_ id: String) { cache[key(id)] = nil }
 
     func clear() { cache.removeAll() }
 
@@ -57,12 +67,21 @@ actor StreamResolver {
         if let s = Prefs.formatSort { args += ["-S", s] }
         if !Prefs.cookiesBrowser.isEmpty { args += ["--cookies-from-browser", Prefs.cookiesBrowser] }
         args += Prefs.ytdlpExtraArgs
-        args += ["-g", "https://www.youtube.com/watch?v=\(id)"]
+        // Like -g, plus the time each chosen format becomes available: a list for video+audio, a number when muxed.
+        args += ["--print", "urls",
+                 "--print", "ready:%(requested_formats.:.available_at)j",
+                 "--print", "ready:%(available_at)j",
+                 "https://www.youtube.com/watch?v=\(id)"]
         let out = try await ProcessRunner.run(ytdlp, args, timeout: 45)
         let lines = String(decoding: out, as: UTF8.self)
-            .split(whereSeparator: \.isNewline).map(String.init).filter { $0.hasPrefix("http") }
-        guard let v = lines.first else { throw ProcessError(message: "yt-dlp returned no stream URL") }
-        return ResolvedStream(video: v, audio: lines.count > 1 ? lines[1] : nil, expires: expiry(of: v))
+            .split(whereSeparator: \.isNewline).map(String.init)
+        let urls = lines.filter { $0.hasPrefix("http") }
+        let ready = lines.filter { $0.hasPrefix("ready:") }
+            .flatMap { $0.dropFirst(6).split(whereSeparator: { !$0.isNumber && $0 != "." }) }
+            .compactMap { TimeInterval($0) }.max()
+        guard let v = urls.first else { throw ProcessError(message: "yt-dlp returned no stream URL") }
+        return ResolvedStream(video: v, audio: urls.count > 1 ? urls[1] : nil, expires: expiry(of: v),
+                              availableAt: ready.map { Date(timeIntervalSince1970: $0) })
     }
 
     private static func expiry(of url: String) -> Date {

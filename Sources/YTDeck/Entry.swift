@@ -54,6 +54,10 @@ enum Entry {
             print(SponsorBlock.scriptOption(for: args[1]) ?? "off")
             exit(0)
         }
+        if args.first == "--playtest", args.count > 1 {
+            Task { exit(await SelfTest.play(args[1], args.count > 2 ? args[2] : nil)) }
+            dispatchMain()
+        }
         if args.first == "--recs" {
             Task { exit(await SelfTest.recommendations()) }
             dispatchMain()

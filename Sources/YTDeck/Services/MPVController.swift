@@ -9,7 +9,24 @@ final class MPVController {
     static let shared = MPVController()
 
     private var process: Process?
-    private let socketPath = "/tmp/ytdeck-mpv-\(getuid()).sock"
+    private let instance: String
+    private let extraArgs: [String]
+    private var socketPath: String { "/tmp/ytdeck-\(instance)-\(getuid()).sock" }
+
+    /// The video handed to mpv last, until mpv has opened it.
+    private struct Pending { var video: Video; var queue: [Video]; var direct: Bool; var request: Int; var entry: Int? }
+    private var pending: Pending?
+    private var lastRequest = 0
+
+    /// Called when mpv can't open a video, even from its page URL.
+    var onPlaybackFailed: ((Video, String) -> Void)?
+    var onPlaybackStarted: ((Video) -> Void)?
+
+    /// `instance` names the socket and log, so a self-test doesn't disturb a running app.
+    init(instance: String = "mpv", extraArgs: [String] = []) {
+        self.instance = instance
+        self.extraArgs = extraArgs
+    }
 
     var isRunning: Bool { process?.isRunning ?? false }
 
@@ -44,7 +61,9 @@ final class MPVController {
             cmds.append(["loadfile", v.watchURL.absoluteString, "append", -1, Self.fileOptions(v).joined(separator: ",")])
         }
         cmds.append(["set_property", "pause", false])
-        try send(cmds)
+        lastRequest += 1
+        pending = Pending(video: video, queue: queue, direct: stream != nil, request: lastRequest)
+        try send(cmds, loadRequest: lastRequest)
         Log.info("sent to mpv pid \(process?.processIdentifier ?? -1)\(queue.isEmpty ? "" : " with \(queue.count) queued")")
 
         // A mini player shouldn't take the keyboard away from what you're doing.
@@ -113,11 +132,11 @@ final class MPVController {
         if let mini = Prefs.resource("miniplayer.lua") { args.append("--scripts-append=\(mini)") }
         // mpv's own log, for diagnosing playback problems. The previous run's log is kept as .prev.
         let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs")
-        let mpvLog = logs.appendingPathComponent("YTDeck-mpv.log"), prev = logs.appendingPathComponent("YTDeck-mpv.prev.log")
+        let mpvLog = logs.appendingPathComponent("YTDeck-\(instance).log"), prev = logs.appendingPathComponent("YTDeck-\(instance).prev.log")
         try? FileManager.default.removeItem(at: prev)
         try? FileManager.default.moveItem(at: mpvLog, to: prev)
         args.append("--log-file=\(mpvLog.path)")
-        args += Prefs.mpvExtraArgs
+        args += Prefs.mpvExtraArgs + extraArgs
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: mpv)
@@ -131,6 +150,7 @@ final class MPVController {
                 Log.info("mpv pid \(ended.processIdentifier) exited: \(ended.terminationReason == .uncaughtSignal ? "signal" : "status") \(ended.terminationStatus)")
                 guard let self, self.process === ended else { return }
                 self.process = nil
+                self.pending = nil
                 self.closeConnection()
                 // Re-warm after the user quits the player, so the next video starts fast too.
                 try? await Task.sleep(for: .seconds(1))
@@ -173,11 +193,14 @@ final class MPVController {
     }
 
     /// mpv cancels a client's pending `loadfile` when that client disconnects, so we keep one
-    /// connection open for the life of the mpv process and drain its replies on a background thread.
-    private func send(_ commands: [[Any]]) throws {
+    /// connection open for the life of the mpv process and read its replies on a background thread.
+    /// `loadRequest` tags the "loadfile … replace" command, so its reply tells us the playlist entry.
+    private func send(_ commands: [[Any]], loadRequest: Int? = nil) throws {
         var payload = Data()
         for c in commands {
-            payload += try JSONSerialization.data(withJSONObject: ["command": c])
+            var msg: [String: Any] = ["command": c]
+            if let r = loadRequest, c.first as? String == "loadfile", c.count > 2, c[2] as? String == "replace" { msg["request_id"] = r }
+            payload += try JSONSerialization.data(withJSONObject: msg)
             payload += Data("\n".utf8)
         }
         for attempt in 0..<2 {
@@ -196,14 +219,74 @@ final class MPVController {
     private func openConnection() {
         guard let fd = connect() else { return }
         ipcFD = fd
-        Thread.detachNewThread {
-            var buf = [UInt8](repeating: 0, count: 16384)
-            while read(fd, &buf, buf.count) > 0 {}   // discard replies and events
+        Thread.detachNewThread { [weak self] in
+            var buf = [UInt8](repeating: 0, count: 16384), line = Data(), current = 0
+            while true {
+                let n = read(fd, &buf, buf.count)
+                guard n > 0 else { return }
+                for b in buf[0..<n] {
+                    if b != 10 { line.append(b); continue }
+                    if let m = MPVMessage(line, current: &current) { Task { @MainActor in self?.handle(m) } }
+                    line.removeAll(keepingCapacity: true)
+                }
+            }
+        }
+    }
+
+    /// Follows the pending video until mpv opens it. If a direct URL is refused, tries once more with
+    /// the page URL (mpv's own yt-dlp hook); if that fails too, reports it instead of staying silent.
+    private func handle(_ m: MPVMessage) {
+        guard var p = pending else { return }
+        switch m {
+        case .loadReply(let request, let entry):
+            if request == p.request { p.entry = entry; pending = p }
+        case .loaded(let entry):
+            guard entry == p.entry else { return }
+            pending = nil
+            Log.info("playing \(p.video.id)")
+            onPlaybackStarted?(p.video)
+        case .failed(let entry, let reason):
+            guard entry == p.entry else { return }
+            pending = nil
+            Log.info("mpv couldn't open \(p.video.id) (\(p.direct ? "direct" : "page URL")): \(reason)")
+            guard p.direct else { onPlaybackFailed?(p.video, reason); return }
+            Task {
+                await StreamResolver.shared.forget(p.video.id)
+                guard pending == nil else { return }   // another video was started meanwhile
+                do { try await play(p.video, stream: nil, queue: p.queue) } catch { onPlaybackFailed?(p.video, error.localizedDescription) }
+            }
         }
     }
 
     private func closeConnection() {
         if let fd = ipcFD { close(fd) }
         ipcFD = nil
+    }
+}
+
+/// The few mpv IPC messages the controller acts on.
+private enum MPVMessage: Sendable {
+    case loadReply(request: Int, entry: Int)
+    case loaded(entry: Int)
+    case failed(entry: Int, reason: String)
+
+    /// Only the reader thread touches this: file-loaded carries no entry id, so remember start-file's.
+    init?(_ line: Data, current: inout Int) {
+        guard let o = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return nil }
+        switch o["event"] as? String {
+        case nil:
+            guard let r = o["request_id"] as? Int, r > 0,
+                  let e = (o["data"] as? [String: Any])?["playlist_entry_id"] as? Int else { return nil }
+            self = .loadReply(request: r, entry: e)
+        case "start-file":
+            current = o["playlist_entry_id"] as? Int ?? 0
+            return nil
+        case "file-loaded":
+            self = .loaded(entry: current)
+        case "end-file":
+            guard o["reason"] as? String == "error", let e = o["playlist_entry_id"] as? Int else { return nil }
+            self = .failed(entry: e, reason: o["file_error"] as? String ?? "unknown error")
+        default: return nil
+        }
     }
 }

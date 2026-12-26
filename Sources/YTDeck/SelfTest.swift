@@ -42,6 +42,7 @@ enum SelfTest {
         _ = try? await StreamResolver.shared.resolve(v.id)
         print("resolve again (cached): \(ms(s))")
 
+        try? await r.waitUntilAvailable()
         // Time from loadfile to first decoded frame, in a headless mpv.
         guard let mpv = Tools.mpv else { return 1 }
         let sock = "/tmp/ytdeck-selftest.sock"
@@ -187,5 +188,33 @@ extension SelfTest {
             if let t = big.continuation { let (_, p2) = try await InnerTube.playlist("UUBJycsmduvYEL83R_U4JriQ", continuation: t); print("   page 2: \(p2.videos.count)") }
             return 0
         } catch { print("FAIL \(error)"); return 1 }
+    }
+}
+
+extension SelfTest {
+    /// `YTDeck --playtest <id> [--early|--bad|--dead]`: plays through the app's own mpv controller, without a window
+    /// or sound and beside a running YTDeck. `--early` skips the wait for YouTube to accept the URLs and
+    /// `--bad` sends a dead URL, to check the fallback to the page URL.
+    /// With `--dead` the page URL is dead too, which must end in a reported failure.
+    @MainActor static func play(_ id: String, _ mode: String?) async -> Int32 {
+        Prefs.registerDefaults()
+        let start = Date()
+        func at() -> String { String(format: "%.1f s", Date().timeIntervalSince(start)) }
+        let mpv = MPVController(instance: "playtest\(mode ?? "")", extraArgs: ["--vo=null", "--ao=null", "--no-resume-playback", "--save-position-on-quit=no"])
+        defer { mpv.shutdown() }
+        var result: Int32?
+        mpv.onPlaybackStarted = { _ in print("playing at \(at())"); result = 0 }
+        mpv.onPlaybackFailed = { _, why in print("FAIL at \(at()): \(why)"); result = 1 }
+        do {
+            var s = try await StreamResolver.shared.resolve(id)
+            print("resolved at \(at()), available in \(String(format: "%.1f", max(0, s.availableAt?.timeIntervalSinceNow ?? 0))) s")
+            if mode == "--bad" || mode == "--dead" { s.video = "https://www.youtube.com/does-not-exist" }
+            if mode == nil { try await s.waitUntilAvailable() }
+            print("sent to mpv at \(at())")
+            try await mpv.play(Video(id: mode == "--dead" ? "xxxxxxxxxxx" : id, title: "Playtest", channelID: "", channelName: "", published: nil), stream: s)
+        } catch { print("FAIL \(error.localizedDescription)"); return 1 }
+        while result == nil, Date().timeIntervalSince(start) < 50 { try? await Task.sleep(for: .milliseconds(100)) }
+        if result == nil { print("FAIL timeout") }
+        return result ?? 1
     }
 }

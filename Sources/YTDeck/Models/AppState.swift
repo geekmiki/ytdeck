@@ -77,6 +77,9 @@ final class AppState: ObservableObject {
     init() {
         load()
         // Test hook: `YTDeck --play <videoID | search:<q> | channel:<UC id> | playlist:<id> | playall:<id> | back>` drives the running app.
+        MPVController.shared.onPlaybackFailed = { [weak self] video, reason in
+            self?.errorMessage = "“\(video.title)” can't be played: \(reason). Details are in ~/Library/Logs/YTDeck-mpv.log."
+        }
         DistributedNotificationCenter.default().addObserver(forName: .init("local.ytdeck.play"), object: nil, queue: .main) { [weak self] n in
             guard let id = n.object as? String else { return }
             MainActor.assumeIsolated {
@@ -571,6 +574,9 @@ final class AppState: ObservableObject {
             let direct = stream.flatMap { $0.video.contains("m3u8") || $0.video.contains("/manifest/") ? nil : $0 }
             Log.info("resolved \(video.id): \(stream == nil ? "no (fallback to page URL)" : direct == nil ? "HLS, using page URL" : "direct")")
             do {
+                try await direct?.waitUntilAvailable()
+                // Another video was clicked during the wait: that one wins.
+                guard playingID == video.id else { return }
                 try await MPVController.shared.play(video, stream: direct, queue: queue)
                 if Prefs.markWatchedOnPlay { markWatched(video, true) }
             } catch {

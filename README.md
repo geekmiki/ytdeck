@@ -43,6 +43,8 @@ The same toolbar menu, and File › Export Subscriptions, save your subscription
 1. The feed comes from each channel's RSS feed (all channels in well under a second);
    yt-dlp then fills in durations and view counts in the background.
 2. When the pointer rests on a tile for 200 ms, yt-dlp resolves the direct stream URLs and caches them.
+   YouTube refuses some fresh URLs (HTTP 403) for about 5 s; the app waits until the time yt-dlp reports,
+   and falls back to the page URL if mpv still can't open them. `YTDeck --playtest <id>` checks this headlessly.
 3. One mpv process idles in the background; a click sends the URLs over its IPC socket.
 Measured: about 0.6 s from click to playback with a prefetched video, versus about 5 s for `mpv <youtube-url>`.
 
